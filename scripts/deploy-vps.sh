@@ -10,21 +10,34 @@ if [[ -z "${SSHPASS:-}" && -z "${TIKCAST_SSH_KEY:-}" ]]; then
   exit 1
 fi
 
-RSYNC_SSH=(ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new)
 if [[ -n "${TIKCAST_SSH_KEY:-}" ]]; then
   RSYNC_SSH=(ssh -i "$TIKCAST_SSH_KEY" -o StrictHostKeyChecking=accept-new)
+elif [[ -n "${SSHPASS:-}" ]]; then
+  RSYNC_SSH=(sshpass -e ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new)
+else
+  RSYNC_SSH=(ssh -o StrictHostKeyChecking=accept-new)
 fi
+
+RSYNC_SSH_CMD=""
+for _a in "${RSYNC_SSH[@]}"; do
+  RSYNC_SSH_CMD+="${RSYNC_SSH_CMD:+ }$(printf '%q' "$_a")"
+done
 
 rsync -az --delete \
   --exclude node_modules --exclude .next --exclude 'apps/*/node_modules' \
   --exclude 'apps/dashboard/.next' --exclude 'apps/safety-service/.venv' \
   --exclude .git --exclude '*.log' --exclude .DS_Store --exclude .env \
-  -e "${RSYNC_SSH[*]}" \
+  -e "$RSYNC_SSH_CMD" \
   "$ROOT/" "$USER@$HOST:$REMOTE/"
 
 if [[ -f /tmp/tikcast.dashboard.env.local ]]; then
-  scp -o PreferredAuthentications=password -o PubkeyAuthentication=no \
-    /tmp/tikcast.dashboard.env.local "$USER@$HOST:$REMOTE/apps/dashboard/.env.local" || true
+  SCP=(scp -o StrictHostKeyChecking=accept-new)
+  if [[ -n "${SSHPASS:-}" ]]; then
+    SCP=(sshpass -e scp -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new)
+  elif [[ -n "${TIKCAST_SSH_KEY:-}" ]]; then
+    SCP=(scp -i "$TIKCAST_SSH_KEY" -o StrictHostKeyChecking=accept-new)
+  fi
+  "${SCP[@]}" /tmp/tikcast.dashboard.env.local "$USER@$HOST:$REMOTE/apps/dashboard/.env.local" || true
 fi
 
 ssh "${RSYNC_SSH[@]}" "$USER@$HOST" "cd $REMOTE/apps/dashboard && npm install && npm run build && cd $REMOTE && pm2 restart deploy/ecosystem.config.cjs || pm2 start deploy/ecosystem.config.cjs && pm2 save"
