@@ -18,17 +18,25 @@ else
   RSYNC_SSH=(ssh -o StrictHostKeyChecking=accept-new)
 fi
 
-RSYNC_SSH_CMD=""
-for _a in "${RSYNC_SSH[@]}"; do
-  RSYNC_SSH_CMD+="${RSYNC_SSH_CMD:+ }$(printf '%q' "$_a")"
-done
-
-rsync -az --delete \
-  --exclude node_modules --exclude .next --exclude 'apps/*/node_modules' \
-  --exclude 'apps/dashboard/.next' --exclude 'apps/safety-service/.venv' \
-  --exclude .git --exclude '*.log' --exclude .DS_Store --exclude .env \
-  -e "$RSYNC_SSH_CMD" \
-  "$ROOT/" "$USER@$HOST:$REMOTE/"
+# macOS rsync rejects complex -e strings; RSYNC_RSH is reliable with sshpass.
+RSYNC_EXCLUDES=(
+  --exclude node_modules --exclude .next --exclude 'apps/*/node_modules'
+  --exclude 'apps/dashboard/.next' --exclude 'apps/safety-service/.venv'
+  --exclude .git --exclude '*.log' --exclude .DS_Store --exclude .env
+)
+if [[ -n "${SSHPASS:-}" ]]; then
+  RSYNC_RSH='sshpass -e ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new'
+  env RSYNC_RSH="$RSYNC_RSH" rsync -az --delete "${RSYNC_EXCLUDES[@]}" \
+    "$ROOT/" "$USER@$HOST:$REMOTE/"
+elif [[ -n "${TIKCAST_SSH_KEY:-}" ]]; then
+  rsync -az --delete "${RSYNC_EXCLUDES[@]}" \
+    -e "ssh -i $TIKCAST_SSH_KEY -o StrictHostKeyChecking=accept-new" \
+    "$ROOT/" "$USER@$HOST:$REMOTE/"
+else
+  rsync -az --delete "${RSYNC_EXCLUDES[@]}" \
+    -e "ssh -o StrictHostKeyChecking=accept-new" \
+    "$ROOT/" "$USER@$HOST:$REMOTE/"
+fi
 
 if [[ -f /tmp/tikcast.dashboard.env.local ]]; then
   SCP=(scp -o StrictHostKeyChecking=accept-new)
@@ -40,5 +48,5 @@ if [[ -f /tmp/tikcast.dashboard.env.local ]]; then
   "${SCP[@]}" /tmp/tikcast.dashboard.env.local "$USER@$HOST:$REMOTE/apps/dashboard/.env.local" || true
 fi
 
-ssh "${RSYNC_SSH[@]}" "$USER@$HOST" "cd $REMOTE/apps/dashboard && npm install && npm run build && cd $REMOTE && pm2 restart deploy/ecosystem.config.cjs || pm2 start deploy/ecosystem.config.cjs && pm2 save"
+"${RSYNC_SSH[@]}" "$USER@$HOST" "cd $REMOTE/apps/dashboard && npm install && npm run build && cd $REMOTE && pm2 restart deploy/ecosystem.config.cjs || pm2 start deploy/ecosystem.config.cjs && pm2 save"
 echo "Deployed → https://tikcast.aikova.co.uk (VPS $HOST · tikcast.cloud when DNS points here)"
