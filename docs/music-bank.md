@@ -30,3 +30,15 @@ Or connect in **Command Center → Music Bank → Connect Cleared Library** to s
 Redirect URI: `https://tikcast.cloud/api/auth/audiomack/callback`
 
 Env: `AUDIOMACK_CLIENT_ID`, `AUDIOMACK_CLIENT_SECRET`, `AUDIOMACK_REDIRECT_URI`
+
+## Supabase schema
+
+Production may still be on the **pre–safe_music_bank** schema (no `provider` / `music_pads` columns). The music-engine auto-maps **Audiomack → `artlist`** and **Cleared Library → `uppbeat`** in `music_providers` until you run:
+
+```bash
+# valid SUPABASE_DB_URL or pooler URL required
+node scripts/apply-cleared-library-migration.js
+# or: supabase db push (after fixing config.toml)
+```
+
+Migrations: `20241118120000_safe_music_bank.sql` then `20241128120000_cleared_library.sql`.

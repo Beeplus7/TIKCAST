@@ -79,6 +79,51 @@ const supabase =
     ? createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } })
     : null;
 
+/** Pre–safe_music_bank DB: store connections under licensed-provider slugs */
+const LEGACY_DB_PROVIDER = {
+  audiomack: 'artlist',
+  cleared_library: 'uppbeat',
+};
+const LEGACY_TRACK_SOURCE = {
+  audiomack: 'artlist',
+  cleared_library: 'own_upload',
+  tiktok_sounds: 'tiktok_sounds',
+};
+
+let dbHasProviderColumns = true;
+let dbHasMusicPads = true;
+
+async function probeMusicSchema() {
+  if (!supabase) return;
+  const tr = await supabase.from('music_tracks').select('provider,stream_url').limit(1);
+  dbHasProviderColumns = !(
+    tr.error && /provider|stream_url|schema cache/i.test(String(tr.error.message))
+  );
+  const pads = await supabase.from('music_pads').select('pad_slot').limit(1);
+  dbHasMusicPads = !(pads.error && /music_pads|schema cache/i.test(String(pads.error.message)));
+  console.log('[MUSIC] DB schema probe', {
+    providerColumns: dbHasProviderColumns,
+    musicPads: dbHasMusicPads,
+  });
+}
+
+function dbProviderSlug(logical) {
+  if (dbHasProviderColumns) return logical;
+  return LEGACY_DB_PROVIDER[logical] || logical;
+}
+
+function logicalProvider(dbSlug) {
+  if (dbHasProviderColumns) return dbSlug;
+  for (const [logical, slug] of Object.entries(LEGACY_DB_PROVIDER)) {
+    if (slug === dbSlug) return logical;
+  }
+  return dbSlug;
+}
+
+function legacyTrackSource(logical) {
+  return LEGACY_TRACK_SOURCE[logical] || 'own_upload';
+}
+
 const oauthState = new Map();
 
 function encryptToken(plain) {
@@ -158,9 +203,10 @@ async function logModeration(channelId, provider, reason) {
 }
 
 async function upsertProvider(channelId, provider, accessToken, refreshToken) {
+  const dbProvider = dbProviderSlug(provider);
   const base = {
     channel_id: channelId,
-    provider,
+    provider: dbProvider,
     access_token_encrypted: encryptToken(accessToken),
     is_connected: true,
     connected_at: new Date().toISOString(),
@@ -278,36 +324,42 @@ async function seedProviderCatalog(channelId, provider, playlists) {
   const created = [];
   let cdnIdx = 0;
   for (const pl of playlists) {
-    const { data: playlist, error: pe } = await supabase
-      .from('music_playlists')
-      .insert({
-        channel_id: channelId,
-        name: pl.name,
-        provider,
-        provider_playlist_id: `${provider}-${pl.name.toLowerCase().replace(/\s+/g, '-')}`,
-        track_count: pl.tracks.length,
-        type: null,
-      })
-      .select()
-      .single();
-    if (pe) {
-      // type column may still require value — retry without type
-      const { data: playlist2, error: pe2 } = await supabase
+    const modernRow = {
+      channel_id: channelId,
+      name: pl.name,
+      provider,
+      provider_playlist_id: `${provider}-${pl.name.toLowerCase().replace(/\s+/g, '-')}`,
+      track_count: pl.tracks.length,
+      type: null,
+    };
+    const legacyRow = {
+      channel_id: channelId,
+      name: pl.name,
+      type: 'dj_set',
+    };
+    let playlist;
+    let pe;
+    if (dbHasProviderColumns) {
+      ({ data: playlist, error: pe } = await supabase
         .from('music_playlists')
-        .insert({
-          channel_id: channelId,
-          name: pl.name,
-          provider,
-          provider_playlist_id: `${provider}-${pl.name.toLowerCase().replace(/\s+/g, '-')}`,
-          track_count: pl.tracks.length,
-        })
+        .insert(modernRow)
         .select()
-        .single();
-      if (pe2) throw pe2;
-      created.push(await attachTracks(channelId, provider, playlist2, pl.tracks, cdnIdx));
-      cdnIdx += pl.tracks.length;
-      continue;
+        .single());
+      if (pe) {
+        ({ data: playlist, error: pe } = await supabase
+          .from('music_playlists')
+          .insert({ ...modernRow, type: undefined })
+          .select()
+          .single());
+      }
+    } else {
+      ({ data: playlist, error: pe } = await supabase
+        .from('music_playlists')
+        .insert(legacyRow)
+        .select()
+        .single());
     }
+    if (pe) throw pe;
     created.push(await attachTracks(channelId, provider, playlist, pl.tracks, cdnIdx));
     cdnIdx += pl.tracks.length;
   }
@@ -320,53 +372,60 @@ async function attachTracks(channelId, provider, playlist, tracks, cdnStart) {
     const t = tracks[i];
     const stream_url =
       t.stream_url || CDN_DEMOS[(cdnStart + i) % CDN_DEMOS.length];
+    const modernRow = {
+      channel_id: channelId,
+      title: t.title,
+      artist: t.artist,
+      duration_sec: 180,
+      provider,
+      provider_track_id: `${provider}-${playlist.id}-${i}`,
+      stream_url,
+      file_url: stream_url,
+      source:
+        provider === 'tiktok_sounds'
+          ? 'tiktok_sounds'
+          : provider === 'cleared_library'
+            ? 'own_upload'
+            : 'own_upload',
+      license_id: `${provider.toUpperCase()}-LIVE-${i + 1}`,
+      is_cleared_for_live: true,
+      bpm: 110 + i * 3,
+      genre:
+        provider === 'audiomack'
+          ? 'afrobeats'
+          : provider === 'cleared_library'
+            ? 'royalty-free'
+            : 'viral',
+    };
+    const legacyRow = {
+      channel_id: channelId,
+      title: t.title,
+      artist: t.artist,
+      duration_sec: 180,
+      file_url: stream_url,
+      source: legacyTrackSource(provider),
+      license_id: `${provider.toUpperCase()}-LIVE-${i + 1}`,
+      is_cleared_for_live: true,
+      bpm: 110 + i * 3,
+      genre:
+        provider === 'audiomack'
+          ? 'afrobeats'
+          : provider === 'cleared_library'
+            ? 'royalty-free'
+            : 'licensed',
+    };
+    const row = dbHasProviderColumns ? modernRow : legacyRow;
     const { data: track, error } = await supabase
       .from('music_tracks')
-      .insert({
-        channel_id: channelId,
-        title: t.title,
-        artist: t.artist,
-        duration_sec: 180,
-        provider,
-        provider_track_id: `${provider}-${playlist.id}-${i}`,
-        stream_url,
-        file_url: stream_url,
-        source:
-          provider === 'tiktok_sounds'
-            ? 'tiktok_sounds'
-            : provider === 'cleared_library'
-              ? 'own_upload'
-              : 'own_upload',
-        license_id: `${provider.toUpperCase()}-LIVE-${i + 1}`,
-        is_cleared_for_live: true,
-        bpm: 110 + i * 3,
-        genre:
-          provider === 'audiomack'
-            ? 'afrobeats'
-            : provider === 'cleared_library'
-              ? 'royalty-free'
-              : 'viral',
-      })
+      .insert(row)
       .select()
       .single();
     if (error) {
-      // source check may reject audiomack — insert with tiktok_sounds source + provider field
       const { data: track2, error: e2 } = await supabase
         .from('music_tracks')
         .insert({
-          channel_id: channelId,
-          title: t.title,
-          artist: t.artist,
-          duration_sec: 180,
-          provider,
-          provider_track_id: `${provider}-${playlist.id}-${i}`,
-          stream_url,
-          file_url: stream_url,
+          ...legacyRow,
           source: 'tiktok_sounds',
-          license_id: `${provider.toUpperCase()}-LIVE-${i + 1}`,
-          is_cleared_for_live: true,
-          bpm: 110 + i * 3,
-          genre: 'licensed',
         })
         .select()
         .single();
@@ -395,6 +454,7 @@ app.get('/health', (_req, res) => {
     service: 'music-engine',
     ok: true,
     supabase: Boolean(supabase),
+    dbSchema: { providerColumns: dbHasProviderColumns, musicPads: dbHasMusicPads },
     allowed: [...ALLOWED_PROVIDERS],
     blocked: [...BLOCKED_PERSONAL],
     personalStreamingBlocked: true,
@@ -499,17 +559,19 @@ app.get('/music/cleared-library/playlists', async (req, res) => {
   try {
     if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
     const channelId = req.query.channel_id || CHANNEL_ID;
-    const { count } = await supabase
+    let countQ = supabase
       .from('music_playlists')
       .select('*', { count: 'exact', head: true })
-      .eq('channel_id', channelId)
-      .eq('provider', 'cleared_library');
+      .eq('channel_id', channelId);
+    if (dbHasProviderColumns) countQ = countQ.eq('provider', 'cleared_library');
+    const { count } = await countQ;
     if (!count) await seedClearedLibraryCatalog(channelId);
-    const { data, error } = await supabase
+    let listQ = supabase
       .from('music_playlists')
       .select('*, music_playlist_items(order_index, music_tracks(*))')
-      .eq('channel_id', channelId)
-      .eq('provider', 'cleared_library');
+      .eq('channel_id', channelId);
+    if (dbHasProviderColumns) listQ = listQ.eq('provider', 'cleared_library');
+    const { data, error } = await listQ;
     if (error) throw error;
     res.json({ playlists: data || [], provider: 'cleared_library' });
   } catch (e) {
@@ -588,13 +650,21 @@ app.get('/music/audiomack/playlists', async (req, res) => {
   try {
     if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
     const channelId = req.query.channel_id || CHANNEL_ID;
-    const { data, error } = await supabase
+    let plQ = supabase
       .from('music_playlists')
       .select('*, music_playlist_items(order_index, music_tracks(*))')
-      .eq('channel_id', channelId)
-      .eq('provider', 'audiomack');
+      .eq('channel_id', channelId);
+    if (dbHasProviderColumns) plQ = plQ.eq('provider', 'audiomack');
+    const { data, error } = await plQ;
     if (error) throw error;
-    res.json({ playlists: data || [], provider: 'audiomack' });
+    const playlists = dbHasProviderColumns
+      ? data || []
+      : (data || []).filter((pl) =>
+          (pl.music_playlist_items || []).some(
+            (it) => it.music_tracks?.source === legacyTrackSource('audiomack')
+          )
+        );
+    res.json({ playlists, provider: 'audiomack' });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -947,14 +1017,21 @@ app.get('/music/providers', async (req, res) => {
   try {
     if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
     const channelId = req.query.channel_id || CHANNEL_ID;
+    const dbSlugs = dbHasProviderColumns
+      ? [...ALLOWED_PROVIDERS]
+      : Object.values(LEGACY_DB_PROVIDER);
     const { data, error } = await supabase
       .from('music_providers')
       .select('id, provider, is_connected, connected_at')
       .eq('channel_id', channelId)
-      .in('provider', [...ALLOWED_PROVIDERS]);
+      .in('provider', dbSlugs);
     if (error) throw error;
+    const providers = (data || []).map((row) => ({
+      ...row,
+      provider: logicalProvider(row.provider),
+    }));
     res.json({
-      providers: data || [],
+      providers,
       allowed: [...ALLOWED_PROVIDERS],
       blocked: [...BLOCKED_PERSONAL],
       personalStreamingWarning: PERSONAL_BLOCK_MSG,
@@ -977,7 +1054,11 @@ app.get('/music/tracks', async (req, res) => {
       .select('*')
       .eq('channel_id', channelId)
       .eq('is_cleared_for_live', true);
-    if (req.query.provider) q = q.eq('provider', req.query.provider);
+    if (req.query.provider) {
+      const logical = String(req.query.provider);
+      if (dbHasProviderColumns) q = q.eq('provider', logical);
+      else q = q.eq('source', legacyTrackSource(logical));
+    }
     const { data, error } = await q.order('created_at', { ascending: false });
     if (error) throw error;
     res.json({
@@ -997,7 +1078,11 @@ app.get('/music/playlists', async (req, res) => {
       .from('music_playlists')
       .select('*, music_playlist_items(order_index, music_tracks(*))')
       .eq('channel_id', channelId);
-    if (req.query.provider) q = q.eq('provider', req.query.provider);
+    if (req.query.provider) {
+      const logical = String(req.query.provider);
+      if (dbHasProviderColumns) q = q.eq('provider', logical);
+      else q = q.eq('source', legacyTrackSource(logical));
+    }
     const { data, error } = await q.order('created_at', { ascending: false });
     if (error) throw error;
     res.json({ playlists: data || [] });
@@ -1036,8 +1121,12 @@ app.post('/music/pause', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`[MUSIC] Engine Started — listening on :${PORT}`);
-  console.log('[MUSIC] LIVE providers: Audiomack + Cleared Library ONLY');
-  console.log('[MUSIC] Personal streaming (Spotify/iTunes/YouTube Music) BLOCKED');
-});
+probeMusicSchema()
+  .catch((e) => console.warn('[MUSIC] schema probe failed', e.message))
+  .finally(() => {
+    app.listen(PORT, () => {
+      console.log(`[MUSIC] Engine Started — listening on :${PORT}`);
+      console.log('[MUSIC] LIVE providers: Audiomack + Cleared Library ONLY');
+      console.log('[MUSIC] Personal streaming (Spotify/iTunes/YouTube Music) BLOCKED');
+    });
+  });

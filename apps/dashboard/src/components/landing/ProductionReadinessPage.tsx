@@ -197,7 +197,7 @@ const PHASES: { title: string; fullPct: number; mvpPct: number; items: ModuleIte
         surface: "studio",
         href: "/mixer",
         files: "FloatingSoundMixer.tsx · MusicBankPanel.tsx",
-        desc: "LIVE · pads · knobs · safe music bank (Audiomack + TikTok Sounds) · Command Center link",
+        desc: "LIVE · pads · knobs · safe music bank (Audiomack + Cleared Library) · Command Center link",
         left: "OAuth secrets on VPS · verify music_pads after safe_music_bank migration",
       },
       {

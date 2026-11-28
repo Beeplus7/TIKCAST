@@ -29,7 +29,7 @@ Deno.serve(async (req) => {
       return jsonResponse(
         {
           error:
-            "Personal streaming is for private listening only. Use Audiomack or TikTok Sounds for LIVE.",
+            "Personal streaming is for private listening only. Use Audiomack or Cleared Library for LIVE.",
           allowed: false,
         },
         403

@@ -34,7 +34,7 @@ export default function TermsPage() {
             <h2 className="text-lg font-semibold text-white">Your responsibilities</h2>
             <ul className="mt-2 list-disc space-y-1 pl-5">
               <li>You must follow TikTok&apos;s Community Guidelines and applicable laws when going live.</li>
-              <li>Use only cleared/licensed music paths we provide (e.g. Audiomack, TikTok Sounds)—not personal streaming libraries for broadcast.</li>
+              <li>Use only cleared/licensed music paths we provide (e.g. Audiomack, Cleared Library)—not personal streaming libraries for broadcast.</li>
               <li>Keep your account credentials and stream keys secure.</li>
             </ul>
           </section>

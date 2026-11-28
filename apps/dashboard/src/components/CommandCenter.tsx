@@ -110,9 +110,14 @@ export function CommandCenter() {
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     const music = p.get("music");
+    if (music === "cleared_library_connected") {
+      pushLog("[MUSIC] Cleared Library catalog loaded — YT Audio Library / ingested tracks");
+      showToast("Cleared Library connected");
+      window.history.replaceState({}, "", "/command-center");
+    }
     if (music === "tiktok_connected") {
-      pushLog("[MUSIC] TikTok Sounds connected via OAuth — sandbox or production login");
-      showToast("TikTok Sounds connected");
+      pushLog("[MUSIC] TikTok Sounds OAuth is paused — use Audiomack or Cleared Library");
+      showToast("TikTok Sounds paused — use Audiomack or Cleared Library");
       window.history.replaceState({}, "", "/command-center");
     }
     if (music === "audiomack_connected") {
