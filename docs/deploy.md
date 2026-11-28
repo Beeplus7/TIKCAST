@@ -44,7 +44,17 @@ export SSHPASS='…'   # prefer SSH key; rotate root password after first login
 ./scripts/deploy-vps.sh
 ```
 
+SSL (Let’s Encrypt):
+
+```bash
+export SSHPASS='…'
+TIKCAST_SSL_DOMAINS=tikcast.cloud ./scripts/apply-ssl-vps.sh
+```
+
+Add `www.tikcast.cloud` only after an A/AAAA record exists for `www`.
+
 Public URLs:
+- https://tikcast.cloud/
 - https://tikcast.aikova.co.uk/
 - https://tikcast.aikova.co.uk/readiness
 - https://tikcast.aikova.co.uk/command-center

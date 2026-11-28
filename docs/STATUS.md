@@ -30,7 +30,7 @@ export SSHPASS='…'   # prefer SSH key; rotate password after first password lo
 ./scripts/deploy-vps.sh
 ```
 
-Also map **tikcast.cloud** → `87.106.103.43` in DNS when ready; nginx `server_name` must include it (same cert or additional vhost).
+**tikcast.cloud** → `87.106.103.43` · Let’s Encrypt cert active (renew via certbot timer). Optional `www` after DNS A record.
 
 ## Supabase
 
