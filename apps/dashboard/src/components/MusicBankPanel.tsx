@@ -11,11 +11,13 @@ import {
   Volume2,
 } from "lucide-react";
 import { CHANNEL_ID } from "@/lib/supabase";
+import { musicApiBase } from "@/lib/music-api";
 import { LicensedMusicPlayer } from "@/lib/web-obs/music-playback";
 
-const MUSIC_API = process.env.NEXT_PUBLIC_MUSIC_ENGINE_URL || "http://localhost:3003";
+const MUSIC_API = musicApiBase();
 const BLOCK_MSG =
-  "Personal streaming is for private listening only. Use Audiomack or TikTok Sounds for LIVE.";
+  "Personal streaming is for private listening only. Use Audiomack or Cleared Library for LIVE.";
+type LiveProvider = "audiomack" | "cleared_library";
 
 type Playlist = {
   id: string;
@@ -53,15 +55,13 @@ export function MusicBankPanel({
   onLog?: (msg: string) => void;
   onNowPlaying?: (text: string | null) => void;
 }) {
-  const [connected, setConnected] = useState<Record<string, boolean>>({
+  const [connected, setConnected] = useState<Record<LiveProvider, boolean>>({
     audiomack: false,
-    tiktok_sounds: false,
+    cleared_library: false,
   });
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [pads, setPads] = useState<Pad[]>([]);
-  const [selectedProvider, setSelectedProvider] = useState<"audiomack" | "tiktok_sounds" | null>(
-    null
-  );
+  const [selectedProvider, setSelectedProvider] = useState<LiveProvider | null>(null);
   const [loadTargets, setLoadTargets] = useState<Record<string, string>>({});
   const [playingSlot, setPlayingSlot] = useState<string | null>(null);
   const [nowPlaying, setNowPlaying] = useState<string | null>(null);
@@ -87,10 +87,10 @@ export function MusicBankPanel({
       const padJson = await padRes.json().catch(() => ({}));
       const npJson = await npRes.json().catch(() => ({}));
 
-      const next: Record<string, boolean> = { audiomack: false, tiktok_sounds: false };
+      const next: Record<LiveProvider, boolean> = { audiomack: false, cleared_library: false };
       for (const p of pJson.providers || []) {
-        if (p.is_connected && (p.provider === "audiomack" || p.provider === "tiktok_sounds")) {
-          next[p.provider] = true;
+        if (p.is_connected && (p.provider === "audiomack" || p.provider === "cleared_library")) {
+          next[p.provider as LiveProvider] = true;
         }
       }
       setConnected(next);
@@ -112,10 +112,28 @@ export function MusicBankPanel({
     return () => clearInterval(id);
   }, [refresh]);
 
-  async function connect(provider: "audiomack" | "tiktok_sounds") {
+  async function connect(provider: LiveProvider) {
     setBlockMsg(null);
-    // Prefer OAuth redirect; engine mocks when keys missing
-    window.location.href = `/api/music/auth/${provider === "tiktok_sounds" ? "tiktok" : "audiomack"}?channel_id=${CHANNEL_ID}`;
+    setMsg("");
+    if (provider === "cleared_library") {
+      const res = await fetch(`${MUSIC_API}/music/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, channel_id: CHANNEL_ID }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMsg(j.error || "Cleared Library connect failed");
+        log(`[MUSIC] Cleared Library failed — ${j.error || res.status}`);
+        return;
+      }
+      log("[MUSIC] Cleared Library connected — demo + YT Audio Library ingest");
+      setMsg("Cleared Library ready — pick a playlist below.");
+      await refresh();
+      setSelectedProvider("cleared_library");
+      return;
+    }
+    window.location.href = `/api/music/auth/audiomack?channel_id=${CHANNEL_ID}`;
   }
 
   async function tryBlocked(provider: string) {
@@ -197,7 +215,7 @@ export function MusicBankPanel({
           <span className="text-[#a06bff]">v2</span>
         </h3>
         <span className="rounded-full bg-[#a06bff]/20 px-2 py-1 text-[10px] font-bold text-[#cdb2ff]">
-          AUDIOMACK + TIKTOK ONLY
+          AUDIOMACK + CLEARED LIBRARY
         </span>
       </div>
 
@@ -205,15 +223,16 @@ export function MusicBankPanel({
         {(
           [
             ["audiomack", "Audiomack", "#ff7a1a"],
-            ["tiktok_sounds", "TikTok Sounds", "#00e5ff"],
+            ["cleared_library", "Cleared Library", "#9de64e"],
           ] as const
         ).map(([id, label, color]) => {
           const on = connected[id];
+          const pid = id as LiveProvider;
           return (
             <div key={id} className="rounded-xl border border-white/10 bg-black/30 p-3">
               <button
                 type="button"
-                onClick={() => void (on ? refresh() : connect(id))}
+                onClick={() => void (on ? setSelectedProvider(pid) : connect(pid))}
                 className="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold text-black"
                 style={{ background: on ? "#00ff9d" : color }}
               >
@@ -222,17 +241,25 @@ export function MusicBankPanel({
                     <CheckCircle2 size={16} /> {label} • CONNECTED
                   </>
                 ) : (
-                  <>Connect {label}</>
+                  <>
+                    Connect {label}
+                    {id === "audiomack" ? " (Login)" : " (Catalog)"}
+                  </>
                 )}
               </button>
-              {on && (
+              {on ? (
                 <button
                   type="button"
-                  onClick={() => setSelectedProvider(id)}
+                  onClick={() => setSelectedProvider(pid)}
                   className="mt-2 w-full rounded-lg bg-white/10 py-2 text-xs font-bold"
                 >
                   Open {label} playlists
                 </button>
+              ) : null}
+              {id === "cleared_library" && (
+                <p className="mt-2 text-[10px] leading-snug text-white/45">
+                  Ingest YT Audio Library MP3s via docs/cleared-library-catalog.json
+                </p>
               )}
             </div>
           );
@@ -300,7 +327,7 @@ export function MusicBankPanel({
                       isAudio ? "bg-[#ff7a1a] text-black" : "bg-[#00e5ff] text-black"
                     }`}
                   >
-                    {isAudio ? "Audiomack" : provider === "tiktok_sounds" ? "TikTok" : "Empty"}
+                    {isAudio ? "Audiomack" : provider === "cleared_library" ? "Cleared" : "Empty"}
                   </span>
                   <span className="rounded border border-white/15 bg-black/50 px-1.5 py-0.5 font-mono text-[10px]">
                     {slot}
@@ -360,7 +387,7 @@ export function MusicBankPanel({
             {(
               [
                 ["audiomack", "Audiomack"],
-                ["tiktok_sounds", "TikTok Sounds"],
+                ["cleared_library", "Cleared Library"],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -396,7 +423,7 @@ export function MusicBankPanel({
                           : "bg-[#00e5ff] text-black"
                       }`}
                     >
-                      {pl.provider === "audiomack" ? "Audiomack" : "TikTok"}
+                      {pl.provider === "audiomack" ? "Audiomack" : "Cleared"}
                     </span>
                   </div>
                   <div className="mt-0.5 text-[10px] text-white/50">

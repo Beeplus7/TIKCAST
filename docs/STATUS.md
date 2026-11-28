@@ -59,7 +59,7 @@ npm run install:all
 
 1. **LiveKit** — set `LIVEKIT_*` + `NEXT_PUBLIC_LIVEKIT_URL` on VPS for Web OBS publish / egress.
 2. **TikTok RTMP** — `TIKTOK_RTMP_URL` + `TIKTOK_STREAM_KEY` in secrets for go-live.
-3. **Music OAuth** — Audiomack / TikTok client IDs on VPS + redirect URIs matching `PUBLIC_BASE_URL`.
+3. **Music** — Audiomack OAuth on VPS; Cleared Library via `docs/cleared-library-catalog.json` + optional `MUSIC_INGEST_SECRET`.
 4. **TikTok Live API** — comment/moderation stubs in `integrations/tiktok-live-api/` (post-RTMP).
 
 ## Smoke checklist (production)

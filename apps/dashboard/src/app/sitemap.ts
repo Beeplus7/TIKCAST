@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-const BASE = "https://tikcast.aikova.co.uk";
+const BASE = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") || "https://tikcast.cloud";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const paths = [
@@ -18,6 +18,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     "/movie-mode",
     "/why-bans",
     "/about",
+    "/terms",
+    "/privacy",
   ];
   const now = new Date();
   return paths.map((path) => ({

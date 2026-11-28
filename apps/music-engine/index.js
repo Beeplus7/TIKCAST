@@ -37,9 +37,12 @@ const TIKTOK_CLIENT_KEY = process.env.TIKTOK_CLIENT_KEY || '';
 const TIKTOK_CLIENT_SECRET = process.env.TIKTOK_CLIENT_SECRET || '';
 const TIKTOK_REDIRECT =
   process.env.TIKTOK_REDIRECT_URI || `${PUBLIC_BASE}/api/auth/tiktok/callback`;
+/** Login Kit sandbox: use only scopes toggled on in the TikTok app (default basic login). */
+const TIKTOK_SCOPES = process.env.TIKTOK_SCOPES || 'user.info.basic';
 
 /** LIVE-safe providers only */
-const ALLOWED_PROVIDERS = new Set(['audiomack', 'tiktok_sounds']);
+const ALLOWED_PROVIDERS = new Set(['audiomack', 'cleared_library']);
+const DEPRECATED_PROVIDERS = new Set(['tiktok_sounds']);
 
 const BLOCKED_PERSONAL = new Set([
   'spotify',
@@ -53,7 +56,9 @@ const BLOCKED_PERSONAL = new Set([
 ]);
 
 const PERSONAL_BLOCK_MSG =
-  'Personal streaming is for private listening only. Use Audiomack or TikTok Sounds for LIVE.';
+  'Personal streaming is for private listening only. Use Audiomack or Cleared Library for LIVE.';
+const DEPRECATED_MSG =
+  'TikTok Sounds OAuth is paused — use Audiomack or Cleared Library (YouTube Audio Library ingest).';
 
 /** Demo CDN streams — never written to disk; public sample MP3s for cleared pads */
 const CDN_DEMOS = [
@@ -127,7 +132,8 @@ async function obsCall(path, body) {
 
 function providerLabel(provider) {
   if (provider === 'audiomack') return 'Audiomack (Licensed)';
-  if (provider === 'tiktok_sounds') return 'TikTok Sounds (Licensed)';
+  if (provider === 'cleared_library') return 'Cleared Library';
+  if (provider === 'tiktok_sounds') return 'TikTok Sounds (deprecated)';
   return 'Licensed Catalog';
 }
 
@@ -211,6 +217,33 @@ async function seedAudiomackCatalog(channelId) {
   return seedProviderCatalog(channelId, 'audiomack', playlists);
 }
 
+async function seedClearedLibraryCatalog(channelId) {
+  const path = require('path');
+  const fs = require('fs');
+  let playlists;
+  try {
+    const catalogPath = path.join(__dirname, '../../docs/cleared-library-catalog.json');
+    const j = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+    playlists = j.playlists || [];
+  } catch {
+    playlists = [
+      {
+        name: 'Live Bed — Warmup',
+        tracks: [
+          { title: 'Studio Glow', artist: 'TIKCAST Cleared' },
+          { title: 'Soft Count-in', artist: 'TIKCAST Cleared' },
+          { title: 'Opening Pulse', artist: 'TIKCAST Cleared' },
+        ],
+      },
+    ];
+  }
+  return seedProviderCatalog(channelId, 'cleared_library', playlists);
+}
+
+async function seedIngestPlaylists(channelId, provider, playlists) {
+  return seedProviderCatalog(channelId, provider, playlists);
+}
+
 async function seedTikTokCatalog(channelId) {
   const playlists = [
     {
@@ -285,7 +318,8 @@ async function attachTracks(channelId, provider, playlist, tracks, cdnStart) {
   const trackRows = [];
   for (let i = 0; i < tracks.length; i++) {
     const t = tracks[i];
-    const stream_url = CDN_DEMOS[(cdnStart + i) % CDN_DEMOS.length];
+    const stream_url =
+      t.stream_url || CDN_DEMOS[(cdnStart + i) % CDN_DEMOS.length];
     const { data: track, error } = await supabase
       .from('music_tracks')
       .insert({
@@ -297,11 +331,21 @@ async function attachTracks(channelId, provider, playlist, tracks, cdnStart) {
         provider_track_id: `${provider}-${playlist.id}-${i}`,
         stream_url,
         file_url: stream_url,
-        source: provider === 'tiktok_sounds' ? 'tiktok_sounds' : 'own_upload',
+        source:
+          provider === 'tiktok_sounds'
+            ? 'tiktok_sounds'
+            : provider === 'cleared_library'
+              ? 'own_upload'
+              : 'own_upload',
         license_id: `${provider.toUpperCase()}-LIVE-${i + 1}`,
         is_cleared_for_live: true,
         bpm: 110 + i * 3,
-        genre: provider === 'audiomack' ? 'afrobeats' : 'viral',
+        genre:
+          provider === 'audiomack'
+            ? 'afrobeats'
+            : provider === 'cleared_library'
+              ? 'royalty-free'
+              : 'viral',
       })
       .select()
       .single();
@@ -355,7 +399,8 @@ app.get('/health', (_req, res) => {
     blocked: [...BLOCKED_PERSONAL],
     personalStreamingBlocked: true,
     audiomackConfigured: Boolean(AUDIOMACK_CLIENT_ID),
-    tiktokConfigured: Boolean(TIKTOK_CLIENT_KEY),
+    clearedLibrary: true,
+    tiktokSounds: 'deprecated',
   });
 });
 
@@ -366,6 +411,9 @@ app.post('/music/block-check', async (req, res) => {
     .trim()
     .replace(/\s+/g, '_');
   const channelId = req.body?.channel_id || CHANNEL_ID;
+  if (DEPRECATED_PROVIDERS.has(provider)) {
+    return res.status(410).json({ allowed: false, reason: DEPRECATED_MSG, provider });
+  }
   if (BLOCKED_PERSONAL.has(provider) || !ALLOWED_PROVIDERS.has(provider)) {
     if (BLOCKED_PERSONAL.has(provider) || ['itunes', 'spotify', 'youtube_music', 'apple_music'].includes(provider)) {
       await logModeration(channelId, provider, PERSONAL_BLOCK_MSG);
@@ -387,7 +435,7 @@ app.post('/music/block-check', async (req, res) => {
   res.json({ allowed: true, provider });
 });
 
-// Legacy connect — enforce Audiomack / TikTok only
+// Connect — Audiomack (OAuth) or Cleared Library (catalog, no OAuth)
 app.post('/music/connect', async (req, res) => {
   try {
     const provider = String(req.body?.provider || '')
@@ -396,6 +444,9 @@ app.post('/music/connect', async (req, res) => {
       .replace(/\s+/g, '_');
     const channelId = req.body?.channel_id || CHANNEL_ID;
 
+    if (DEPRECATED_PROVIDERS.has(provider)) {
+      return res.status(410).json({ error: DEPRECATED_MSG, deprecated: true });
+    }
     if (BLOCKED_PERSONAL.has(provider) || ['itunes', 'spotify', 'youtube_music', 'apple_music'].includes(provider)) {
       await logModeration(channelId, provider, PERSONAL_BLOCK_MSG);
       return res.status(403).json({ error: PERSONAL_BLOCK_MSG, blocked: true, allowed: false });
@@ -405,15 +456,62 @@ app.post('/music/connect', async (req, res) => {
     }
     if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
 
-    await upsertProvider(channelId, provider, req.body?.access_token || `mock-${provider}-${Date.now()}`);
+    await upsertProvider(channelId, provider, req.body?.access_token || `catalog-${provider}-${Date.now()}`);
     if (provider === 'audiomack') {
       await seedAudiomackCatalog(channelId);
       console.log('[MUSIC] Audiomack Connected');
-    } else {
-      await seedTikTokCatalog(channelId);
-      console.log('[MUSIC] TikTok Sounds Connected');
+    } else if (provider === 'cleared_library') {
+      await seedClearedLibraryCatalog(channelId);
+      console.log('[MUSIC] Cleared Library Connected');
     }
     res.json({ ok: true, provider, is_connected: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+const INGEST_SECRET = process.env.MUSIC_INGEST_SECRET || '';
+
+app.post('/music/admin/ingest-catalog', async (req, res) => {
+  try {
+    if (INGEST_SECRET && req.headers['x-ingest-secret'] !== INGEST_SECRET) {
+      return res.status(401).json({ error: 'unauthorized' });
+    }
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.body?.channel_id || CHANNEL_ID;
+    const provider = String(req.body?.provider || 'cleared_library').toLowerCase();
+    if (provider !== 'cleared_library') {
+      return res.status(400).json({ error: 'only cleared_library ingest supported' });
+    }
+    const playlists = req.body?.playlists;
+    if (!Array.isArray(playlists) || !playlists.length) {
+      return res.status(400).json({ error: 'playlists required' });
+    }
+    await upsertProvider(channelId, provider, `ingest-${Date.now()}`);
+    const created = await seedIngestPlaylists(channelId, provider, playlists);
+    res.json({ ok: true, provider, playlists: created.length });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/music/cleared-library/playlists', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.query.channel_id || CHANNEL_ID;
+    const { count } = await supabase
+      .from('music_playlists')
+      .select('*', { count: 'exact', head: true })
+      .eq('channel_id', channelId)
+      .eq('provider', 'cleared_library');
+    if (!count) await seedClearedLibraryCatalog(channelId);
+    const { data, error } = await supabase
+      .from('music_playlists')
+      .select('*, music_playlist_items(order_index, music_tracks(*))')
+      .eq('channel_id', channelId)
+      .eq('provider', 'cleared_library');
+    if (error) throw error;
+    res.json({ playlists: data || [], provider: 'cleared_library' });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -541,13 +639,22 @@ app.get('/music/auth/tiktok', (req, res) => {
   url.searchParams.set('client_key', TIKTOK_CLIENT_KEY);
   url.searchParams.set('redirect_uri', TIKTOK_REDIRECT);
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', 'user.info.basic,video.list');
+  url.searchParams.set('scope', TIKTOK_SCOPES);
   url.searchParams.set('state', state);
+  url.searchParams.set('disable_auto_auth', '1');
   res.redirect(url.toString());
 });
 
 app.get('/api/auth/tiktok/callback', async (req, res) => {
   try {
+    const oauthErr = req.query.error;
+    if (oauthErr) {
+      const desc = String(req.query.error_description || oauthErr);
+      console.warn('[MUSIC] TikTok OAuth error:', desc);
+      return res.redirect(
+        `${PUBLIC_BASE}/command-center?music=tiktok_error&reason=${encodeURIComponent(desc)}`
+      );
+    }
     const code = req.query.code;
     const state = String(req.query.state || '');
     const st = oauthState.get(state) || {
@@ -820,7 +927,7 @@ app.get('/music/now-playing', async (req, res) => {
       .maybeSingle();
 
     const track = pad?.music_tracks || data?.music_tracks || null;
-    const provider = track?.provider || 'tiktok_sounds';
+    const provider = track?.provider || 'audiomack';
     const overlay = track ? overlayText(track, provider) : null;
     res.json({
       is_playing: Boolean(pad?.is_playing || data?.is_playing),
@@ -852,10 +959,8 @@ app.get('/music/providers', async (req, res) => {
       blocked: [...BLOCKED_PERSONAL],
       personalStreamingWarning: PERSONAL_BLOCK_MSG,
       auth: {
-        audiomack: `${PUBLIC_BASE.replace(/:\d+$/, '')}/api/music/auth/audiomack`.includes('aikova')
-          ? `/api/music/auth/audiomack?channel_id=${channelId}`
-          : `${process.env.NEXT_PUBLIC_MUSIC_ENGINE_URL || ''}/music/auth/audiomack?channel_id=${channelId}`,
-        tiktok: `/api/music/auth/tiktok?channel_id=${channelId}`,
+        audiomack: `/api/music/auth/audiomack?channel_id=${channelId}`,
+        cleared_library: { method: 'POST', path: '/music/connect', body: { provider: 'cleared_library', channel_id: channelId } },
       },
     });
   } catch (e) {
@@ -933,6 +1038,6 @@ app.post('/music/pause', async (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`[MUSIC] Engine Started — listening on :${PORT}`);
-  console.log('[MUSIC] LIVE providers: Audiomack + TikTok Sounds ONLY');
+  console.log('[MUSIC] LIVE providers: Audiomack + Cleared Library ONLY');
   console.log('[MUSIC] Personal streaming (Spotify/iTunes/YouTube Music) BLOCKED');
 });

@@ -4,6 +4,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CHANNEL_ID } from "@/lib/supabase";
+import { musicApiBase } from "@/lib/music-api";
 import { LicensedMusicPlayer } from "@/lib/web-obs/music-playback";
 import { Activity, Airplay, Bell, CheckCircle2, ChevronDown, ChevronUp, Clapperboard, Disc3, Download, Flame, Gift, Heart, LayoutDashboard, ListMusic, Mic, Music, Palette, Pause, Play, Plus, Radio, Search, Settings2, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, Volume2, VolumeX, Wand2, X, Zap } from "lucide-react";
 
@@ -29,28 +30,28 @@ const LIBRARY = [
   {name:"Cash Register — Sale",cat:"Shop",len:"0:02",uses:214},{name:"Gift Ding — Bright",cat:"Alerts",len:"0:01",uses:512},{name:"Follow Alert — Pop",cat:"Alerts",len:"0:02",uses:389},
   {name:"Wow — Gasp",cat:"Reactions",len:"0:02",uses:63},{name:"Suspense — Cinematic",cat:"DJ",len:"0:08",uses:88},{name:"Record Scratch — Stop",cat:"DJ",len:"0:01",uses:154},
 ];
-type MusicPlaylist = {id:string; provider:"Audiomack"|"TikTok Sounds"; name:string; trackCount:number; tracks:{title:string; artist:string}[]};
+type MusicPlaylist = {id:string; provider:"Audiomack"|"Cleared Library"; name:string; trackCount:number; tracks:{title:string; artist:string}[]};
 const MUSIC_PLAYLISTS: MusicPlaylist[] = [
   {id:"audiomack-afrobeats",provider:"Audiomack",name:"Afrobeats Mix",trackCount:12,tracks:[{title:"Lagos Nights",artist:"Ada Vibes"},{title:"Golden Hour Groove",artist:"K. Mensah"},{title:"Midnight Amapiano Soul",artist:"Nia Cole"}]},
   {id:"audiomack-amapiano",provider:"Audiomack",name:"Amapiano Night",trackCount:14,tracks:[{title:"Slow Keys, Deep Bass",artist:"DJ Thando"},{title:"Night Drive Piano",artist:"Zola Keys"},{title:"Sunset Log Drum",artist:"M. Dube"}]},
   {id:"audiomack-hiphop",provider:"Audiomack",name:"Hip Hop Trending",trackCount:18,tracks:[{title:"Corner Store Anthem",artist:"J. Rivers"},{title:"Late Night Bars",artist:"Mia Frost"},{title:"Run It Back",artist:"The Collective"}]},
-  {id:"tiktok-viral",provider:"TikTok Sounds",name:"Viral Sounds",trackCount:22,tracks:[{title:"Viral Hook (Clean)",artist:"Sound Lab"},{title:"Trend Starter",artist:"P. Lane"},{title:"Loop That Sticks",artist:"Nova Ray"}]},
-  {id:"tiktok-favourites",provider:"TikTok Sounds",name:"Saved Favourites",trackCount:9,tracks:[{title:"My Favourite Drop",artist:"Ellis Grey"},{title:"Soft Launch Sound",artist:"June Park"},{title:"Replay All Day",artist:"K. Osei"}]},
-  {id:"tiktok-live",provider:"TikTok Sounds",name:"Live Trending",trackCount:16,tracks:[{title:"Live Energy Opener",artist:"R. Diaz"},{title:"Chat Hype Loop",artist:"T. Bloom"},{title:"Closer Crowd Sing",artist:"A. Noor"}]},
+  {id:"cleared-warmup",provider:"Cleared Library",name:"Live Bed — Warmup",trackCount:12,tracks:[{title:"Studio Glow",artist:"TIKCAST Cleared"},{title:"Soft Count-in",artist:"TIKCAST Cleared"},{title:"Opening Pulse",artist:"TIKCAST Cleared"}]},
+  {id:"cleared-hype",provider:"Cleared Library",name:"Hype — Transitions",trackCount:9,tracks:[{title:"Crowd Lift",artist:"TIKCAST Cleared"},{title:"Break Beat Clean",artist:"TIKCAST Cleared"},{title:"Segment Sting",artist:"TIKCAST Cleared"}]},
+  {id:"cleared-calm",provider:"Cleared Library",name:"Talk-over — Calm",trackCount:16,tracks:[{title:"Low Key Groove",artist:"TIKCAST Cleared"},{title:"Host Underscore",artist:"TIKCAST Cleared"},{title:"Safe Outro",artist:"TIKCAST Cleared"}]},
 ];
-type MusicPad = {id:string; provider:"Audiomack"|"TikTok Sounds"; playlistId:string; playlist:string; trackCount:number; track:string; artist:string};
+type MusicPad = {id:string; provider:"Audiomack"|"Cleared Library"; playlistId:string; playlist:string; trackCount:number; track:string; artist:string};
 const INITIAL_MUSIC_PADS: MusicPad[] = [
   {id:"M1",provider:"Audiomack",playlistId:"audiomack-afrobeats",playlist:"Afrobeats Mix",trackCount:12,track:"Lagos Nights",artist:"Ada Vibes"},
   {id:"M2",provider:"Audiomack",playlistId:"audiomack-amapiano",playlist:"Amapiano Night",trackCount:14,track:"Slow Keys, Deep Bass",artist:"DJ Thando"},
   {id:"M3",provider:"Audiomack",playlistId:"audiomack-hiphop",playlist:"Hip Hop Trending",trackCount:18,track:"Corner Store Anthem",artist:"J. Rivers"},
-  {id:"M4",provider:"TikTok Sounds",playlistId:"tiktok-viral",playlist:"Viral Sounds",trackCount:22,track:"Viral Hook (Clean)",artist:"Sound Lab"},
-  {id:"M5",provider:"TikTok Sounds",playlistId:"tiktok-favourites",playlist:"Saved Favourites",trackCount:9,track:"My Favourite Drop",artist:"Ellis Grey"},
-  {id:"M6",provider:"TikTok Sounds",playlistId:"tiktok-live",playlist:"Live Trending",trackCount:16,track:"Live Energy Opener",artist:"R. Diaz"},
+  {id:"M4",provider:"Cleared Library",playlistId:"cleared-warmup",playlist:"Live Bed — Warmup",trackCount:12,track:"Studio Glow",artist:"TIKCAST Cleared"},
+  {id:"M5",provider:"Cleared Library",playlistId:"cleared-hype",playlist:"Hype — Transitions",trackCount:9,track:"Crowd Lift",artist:"TIKCAST Cleared"},
+  {id:"M6",provider:"Cleared Library",playlistId:"cleared-calm",playlist:"Talk-over — Calm",trackCount:16,track:"Low Key Groove",artist:"TIKCAST Cleared"},
 ];
 const VOICES = ["Female","Male","Robot","Chipmunk","Deep"];
 const EFFECTS = ["Reverb","Echo","Auto-Tune","Megaphone","Whisper","Robot"];
 
-const MUSIC_API = process.env.NEXT_PUBLIC_MUSIC_ENGINE_URL || "https://tikcast.aikova.co.uk/engines/music";
+const MUSIC_API = musicApiBase();
 const LS_SOUNDS = "tikcast_mixer_custom_sounds";
 const LS_PRESETS = "tikcast_mixer_presets";
 
@@ -139,41 +140,44 @@ export function FloatingSoundMixer({ embed = false, variant = "full", onLog }: {
   const [saveMsg,setSaveMsg]=useState("");
   const [loadError,setLoadError]=useState("");
   const [busy,setBusy]=useState(false);
-  const [connectedProviders,setConnectedProviders]=useState<Record<string,boolean>>({Audiomack:false,"TikTok Sounds":false});
+  const [connectedProviders,setConnectedProviders]=useState<Record<string,boolean>>({Audiomack:false,"Cleared Library":false});
   const [selectedProvider,setSelectedProvider]=useState<string|null>(null);
   const [musicPads,setMusicPads]=useState<MusicPad[]>(INITIAL_MUSIC_PADS);
   const [playingMusic,setPlayingMusic]=useState<string|null>(null);
   const [musicVol,setMusicVol]=useState<Record<string,number>>(Object.fromEntries(INITIAL_MUSIC_PADS.map(p=>[p.id,76])));
   const [nowPlaying,setNowPlaying]=useState<MusicPad|null>(null);
-  const [terminalLogs,setTerminalLogs]=useState<string[]>(["[SYSTEM] Floating Sound Card Mixer ready","[MUSIC] Music Bank v2 loaded — Audiomack + TikTok Sounds only"]);
-  const [headerPlaylist,setHeaderPlaylist]=useState<Record<string,string>>({Audiomack:"audiomack-afrobeats","TikTok Sounds":"tiktok-viral"});
+  const [terminalLogs,setTerminalLogs]=useState<string[]>(["[SYSTEM] Floating Sound Card Mixer ready","[MUSIC] Music Bank v2 loaded — Audiomack + Cleared Library only"]);
+  const [headerPlaylist,setHeaderPlaylist]=useState<Record<string,string>>({Audiomack:"audiomack-afrobeats","Cleared Library":"cleared-warmup"});
   const [loadTargets,setLoadTargets]=useState<Record<string,string>>({});
   const [musicMsg,setMusicMsg]=useState("");
   const addLog=(msg:string)=>{ setTerminalLogs(l=>[`${new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})} ${msg}`,...l].slice(0,40)); };
   const toggleConnect=async(provider:string)=>{
-    const key = provider==="Audiomack"?"audiomack":"tiktok_sounds";
+    const key = provider==="Audiomack"?"audiomack":"cleared_library";
     if(connectedProviders[provider]){
       setConnectedProviders(p=>({...p,[provider]:false}));
-      addLog(`[MUSIC] ${provider} Disconnected`);
-      setMusicMsg(`${provider} disconnected.`);
+      addLog(`[MUSIC] ${provider} Disconnected (UI)`);
+      setMusicMsg(`${provider} disconnected locally. Tap Connect again.`);
       return;
     }
-    try{
-      const res = await fetch(`${MUSIC_API}/music/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({provider:key,channel_id:CHANNEL_ID})});
-      const j = await res.json().catch(()=>({}));
-      if(!res.ok){ setMusicMsg(j.error||"Connect failed — run safe-music-bank SQL if schema missing"); addLog(`[MUSIC] Connect failed: ${j.error||res.status}`); return; }
-      setConnectedProviders(p=>({...p,[provider]:true}));
-      setSelectedProvider(provider);
-      addLog(provider==="Audiomack"?"[MUSIC] Audiomack Connected":"[MUSIC] TikTok Sounds Connected");
-      setMusicMsg(`${provider} connected — pick a playlist below.`);
-      onLog?.(provider==="Audiomack"?"[MUSIC] Audiomack Connected":"[MUSIC] TikTok Sounds Connected");
-    }catch{
-      // Fallback UI-only connect for demo when engine/schema not ready
-      setConnectedProviders(p=>({...p,[provider]:true}));
-      setSelectedProvider(provider);
-      addLog(provider==="Audiomack"?"[MUSIC] Audiomack Connected":"[MUSIC] TikTok Sounds Connected");
-      setMusicMsg(`${provider} connected (local) — engine offline or migration pending.`);
+    if(key==="cleared_library"){
+      setMusicMsg("Connecting Cleared Library catalog…");
+      try{
+        const res = await fetch(`${MUSIC_API}/music/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({provider:key,channel_id:CHANNEL_ID})});
+        const j = await res.json().catch(()=>({}));
+        if(!res.ok){ setMusicMsg(j.error||"Cleared Library connect failed"); return; }
+        setConnectedProviders(p=>({...p,[provider]:true}));
+        setSelectedProvider(provider);
+        setMusicMsg("Cleared Library ready — YT Audio Library tracks via ingest.");
+        addLog("[MUSIC] Cleared Library Connected");
+        return;
+      }catch{
+        setMusicMsg("Music engine unreachable");
+        return;
+      }
     }
+    setMusicMsg(`Redirecting to Audiomack login…`);
+    addLog(`[MUSIC] Opening Audiomack OAuth…`);
+    window.location.href = `/api/music/auth/audiomack?channel_id=${CHANNEL_ID}`;
   };
   const playMusicPad=async(pad:MusicPad)=>{
     if(playingMusic===pad.id){
@@ -203,7 +207,7 @@ export function FloatingSoundMixer({ embed = false, variant = "full", onLog }: {
       await fetch(`${MUSIC_API}/music/block-check`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({provider,channel_id:CHANNEL_ID})});
     }catch{}
     addLog(`[BLOCK] Personal ${src} connection blocked - Private only.`);
-    setMusicMsg(`Blocked: ${src} is private listening only — use Audiomack or TikTok Sounds for LIVE.`);
+    setMusicMsg(`Blocked: ${src} is private listening only — use Audiomack or Cleared Library for LIVE.`);
   };
   const dragRef=useRef<{x:number;y:number;px:number;py:number}|null>(null);
   const idRef=useRef(10);
@@ -298,9 +302,9 @@ export function FloatingSoundMixer({ embed = false, variant = "full", onLog }: {
 
       {!minimized && <div className="p-3 sm:p-4 space-y-4">
         <div className="rounded-xl border border-[#a06bff]/40 bg-[#140b2a]/70 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-display text-sm tracking-wider flex items-center gap-2"><ListMusic size={16} className="text-[#a06bff]"/> MUSIC BANK <span className="text-[#a06bff]">v2</span></h3><span className="text-[10px] font-bold bg-[#a06bff]/20 text-[#cdb2ff] px-2 py-1 rounded-full">LOCKED-IN • AUDIOMACK + TIKTOK ONLY</span></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-display text-sm tracking-wider flex items-center gap-2"><ListMusic size={16} className="text-[#a06bff]"/> MUSIC BANK <span className="text-[#a06bff]">v2</span></h3><span className="text-[10px] font-bold bg-[#a06bff]/20 text-[#cdb2ff] px-2 py-1 rounded-full">LOCKED-IN • AUDIOMACK + CLEARED LIBRARY</span></div>
           <div className="grid sm:grid-cols-2 gap-2 mt-3">
-            {(["Audiomack","TikTok Sounds"] as const).map(provider=>{ const connected=!!connectedProviders[provider]; const isAudio=provider==="Audiomack"; return <div key={provider} className="rounded-lg border border-white/10 bg-black/30 p-2.5"><button onClick={()=>toggleConnect(provider)} className={`w-full py-2.5 rounded-lg text-sm font-bold flex items-center justify-center gap-2 ${connected?"bg-[#00ff9d] text-black":"text-black "+(isAudio?"bg-[#ff7a1a]":"bg-[var(--cyan)]")}`}>{connected?<><CheckCircle2 size={17}/> {provider} • CONNECTED</>:<>Connect {provider}</>}</button>{connected && <div className="mt-2"><label className="text-[10px] tracking-widest text-white/55 font-bold">{provider.toUpperCase()} PLAYLISTS</label><select value={headerPlaylist[provider]} onChange={e=>{ setHeaderPlaylist(h=>({...h,[provider]:e.target.value})); setSelectedProvider(provider); }} aria-label={`${provider} playlists`}>{MUSIC_PLAYLISTS.filter(p=>p.provider===provider).map(p=><option key={p.id} value={p.id}>{p.name} • {p.trackCount} tracks</option>)}</select><button onClick={()=>setSelectedProvider(provider)} className="mt-2 w-full bg-white/10 hover:bg-white/15 text-xs font-bold py-2 rounded-lg">Open {provider} Playlist Loader ↓</button></div>}</div>; })}
+            {(["Audiomack","Cleared Library"] as const).map(provider=>{ const connected=!!connectedProviders[provider]; const isAudio=provider==="Audiomack"; return <div key={provider} className="rounded-lg border border-white/10 bg-black/30 p-2.5"><button onClick={()=>toggleConnect(provider)} className={`w-full py-2.5 rounded-lg text-sm font-bold flex items-center justify-center gap-2 ${connected?"bg-[#00ff9d] text-black":"text-black "+(isAudio?"bg-[#ff7a1a]":"bg-[var(--cyan)]")}`}>{connected?<><CheckCircle2 size={17}/> {provider} • CONNECTED</>:<>Connect {provider}</>}</button>{connected && <div className="mt-2"><label className="text-[10px] tracking-widest text-white/55 font-bold">{provider.toUpperCase()} PLAYLISTS</label><select value={headerPlaylist[provider]} onChange={e=>{ setHeaderPlaylist(h=>({...h,[provider]:e.target.value})); setSelectedProvider(provider); }} aria-label={`${provider} playlists`}>{MUSIC_PLAYLISTS.filter(p=>p.provider===provider).map(p=><option key={p.id} value={p.id}>{p.name} • {p.trackCount} tracks</option>)}</select><button onClick={()=>setSelectedProvider(provider)} className="mt-2 w-full bg-white/10 hover:bg-white/15 text-xs font-bold py-2 rounded-lg">Open {provider} Playlist Loader ↓</button></div>}</div>; })}
           </div>
           <div className="mt-3 rounded-lg bg-[#ffd400]/10 border border-[#ffd400]/30 p-2.5 flex gap-2"><ShieldAlert size={18} className="text-[#ffd400] shrink-0 mt-0.5"/><div className="min-w-0"><p className="text-[11px] leading-relaxed text-[#ffe98a]"><b>Personal iTunes / Spotify / YouTube Music BLOCKED for LIVE broadcast</b> — Private listening only. Use Audiomack or TikTok Sounds to stay safe.</p><div className="flex flex-wrap gap-1.5 mt-2">{["Spotify","iTunes","YouTube Music"].map(s=><button key={s} onClick={()=>blockAttempt(s)} className="text-[10px] font-bold bg-[#ff3b5c]/15 text-[#ff8aa0] border border-[#ff3b5c]/40 px-2 py-1 rounded-full">Try {s} → BLOCK</button>)}</div></div></div>
           <div className="mt-3 rounded-lg bg-black/40 border border-white/10 px-3 py-2.5 flex items-center gap-2 min-w-0"><Music size={16} className="text-[#a06bff] shrink-0"/>{nowPlaying ? <div className="min-w-0"><div className="text-xs font-bold truncate">♪ Now Playing: {nowPlaying.track} — {nowPlaying.artist}</div><div className="text-[11px] text-[#00ff9d]">via {nowPlaying.provider} (Licensed) • Pad {nowPlaying.id} • {musicVol[nowPlaying.id]}%</div><div className="flex items-end gap-1 h-4 mt-1">{Array.from({length:22}).map((_,i)=>(<span key={i} className="eq-bar flex-1 rounded-t bg-[#a06bff]" style={{height:"100%", animationDelay:`${i*0.06}s`}}/>))}</div></div> : <span className="text-xs text-white/55">No music playing — tap Play on a Music Pad below.</span>}</div>
@@ -342,13 +346,13 @@ export function FloatingSoundMixer({ embed = false, variant = "full", onLog }: {
         <div>
           <div className="flex items-center justify-between mb-2"><h3 className="font-display text-sm tracking-wider flex items-center gap-2"><ListMusic size={16} className="text-[#a06bff]"/> MUSIC PADS <span className="text-white/40 font-sans font-normal text-xs">• licensed only</span></h3><span className="font-mono2 text-xs text-[#a06bff]">{playingMusic?`PLAYING ${playingMusic}`:"6 PADS READY"}</span></div>
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-2.5">
-            {musicPads.map(p=>{ const playing=playingMusic===p.id; const isAudio=p.provider==="Audiomack"; return <div key={p.id} className="pad !border-[#a06bff]/50" style={{boxShadow: playing?`0 0 26px rgba(160,107,255,.55)`:"inset 0 0 18px rgba(160,107,255,.14)"}}><div className="flex items-start justify-between gap-1"><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isAudio?"bg-[#ff7a1a] text-black":"bg-[var(--cyan)] text-black"}`}>{isAudio?"Audiomack":"TikTok"}</span><span className="font-mono2 text-[10px] px-1.5 py-0.5 rounded bg-black/50 border border-white/15">{p.id}</span></div><div className="font-bold text-[13px] mt-2 leading-tight min-h-[34px]">{p.playlist}</div><div className="text-[11px] text-white/60 leading-tight">♪ {p.track} — {p.artist}</div><div className="text-[10px] text-white/50 mt-1">{p.trackCount} tracks • {p.provider}</div>{playing && <div className="flex items-end gap-1 h-5 mt-2">{Array.from({length:16}).map((_,i)=>(<span key={i} className="eq-bar flex-1 rounded-t bg-[#a06bff]" style={{height:"100%", animationDelay:`${i*0.08}s`}}/>))}</div>}<div className="flex gap-1.5 mt-2"><button onClick={()=>playMusicPad(p)} className={`flex-1 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${playing?"bg-[#a06bff] text-white":"bg-white text-black"}`}>{playing?<><Pause size={13}/> Pause</>:<><Play size={13}/> Play</>}</button><button onClick={()=>{ setSelectedProvider(p.provider); setMusicMsg(`Choose a ${p.provider} playlist to load to Pad ${p.id}.`); }} className="flex-1 bg-white/10 hover:bg-white/15 text-[11px] font-bold py-2 rounded-lg">Load to Pad</button></div><label className="flex items-center gap-1 mt-2 text-[9px] text-white/45"><Volume2 size={11}/> <input aria-label={`${p.playlist} volume`} type="range" min={0} max={100} value={musicVol[p.id]} onChange={e=>setMusicVol(v=>({...v,[p.id]:Number(e.target.value)}))}/><span className="font-mono2">{musicVol[p.id]}</span></label></div>; })}
+            {musicPads.map(p=>{ const playing=playingMusic===p.id; const isAudio=p.provider==="Audiomack"; return <div key={p.id} className="pad !border-[#a06bff]/50" style={{boxShadow: playing?`0 0 26px rgba(160,107,255,.55)`:"inset 0 0 18px rgba(160,107,255,.14)"}}><div className="flex items-start justify-between gap-1"><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isAudio?"bg-[#ff7a1a] text-black":"bg-[var(--cyan)] text-black"}`}>{isAudio?"Audiomack":"Cleared"}</span><span className="font-mono2 text-[10px] px-1.5 py-0.5 rounded bg-black/50 border border-white/15">{p.id}</span></div><div className="font-bold text-[13px] mt-2 leading-tight min-h-[34px]">{p.playlist}</div><div className="text-[11px] text-white/60 leading-tight">♪ {p.track} — {p.artist}</div><div className="text-[10px] text-white/50 mt-1">{p.trackCount} tracks • {p.provider}</div>{playing && <div className="flex items-end gap-1 h-5 mt-2">{Array.from({length:16}).map((_,i)=>(<span key={i} className="eq-bar flex-1 rounded-t bg-[#a06bff]" style={{height:"100%", animationDelay:`${i*0.08}s`}}/>))}</div>}<div className="flex gap-1.5 mt-2"><button onClick={()=>playMusicPad(p)} className={`flex-1 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${playing?"bg-[#a06bff] text-white":"bg-white text-black"}`}>{playing?<><Pause size={13}/> Pause</>:<><Play size={13}/> Play</>}</button><button onClick={()=>{ setSelectedProvider(p.provider); setMusicMsg(`Choose a ${p.provider} playlist to load to Pad ${p.id}.`); }} className="flex-1 bg-white/10 hover:bg-white/15 text-[11px] font-bold py-2 rounded-lg">Load to Pad</button></div><label className="flex items-center gap-1 mt-2 text-[9px] text-white/45"><Volume2 size={11}/> <input aria-label={`${p.playlist} volume`} type="range" min={0} max={100} value={musicVol[p.id]} onChange={e=>setMusicVol(v=>({...v,[p.id]:Number(e.target.value)}))}/><span className="font-mono2">{musicVol[p.id]}</span></label></div>; })}
           </div>
         </div>
 
         <div className="rounded-xl border border-white/10 bg-black/25 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-display text-sm tracking-wider flex items-center gap-2"><ListMusic size={16} className="text-[#00e5ff]"/> PLAYLIST LOADER</h3><div className="flex gap-1.5">{(["Audiomack","TikTok Sounds"] as const).map(pr=><button key={pr} onClick={()=>setSelectedProvider(pr)} className={`text-[11px] font-bold px-2.5 py-1.5 rounded-full ${selectedProvider===pr?"bg-[var(--cyan)] text-black":"bg-white/10"}`}>{pr}</button>)}</div></div>
-          {!selectedProvider && <p className="text-xs text-white/55 mt-2">Connect Audiomack or TikTok Sounds above — or tap a provider here — to open its playlists.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-display text-sm tracking-wider flex items-center gap-2"><ListMusic size={16} className="text-[#00e5ff]"/> PLAYLIST LOADER</h3><div className="flex gap-1.5">{(["Audiomack","Cleared Library"] as const).map(pr=><button key={pr} onClick={()=>setSelectedProvider(pr)} className={`text-[11px] font-bold px-2.5 py-1.5 rounded-full ${selectedProvider===pr?"bg-[var(--cyan)] text-black":"bg-white/10"}`}>{pr}</button>)}</div></div>
+          {!selectedProvider && <p className="text-xs text-white/55 mt-2">Connect Audiomack or Cleared Library above — or tap a provider here — to open its playlists.</p>}
           {selectedProvider && <div className="grid sm:grid-cols-3 gap-2 mt-3">{MUSIC_PLAYLISTS.filter(p=>p.provider===selectedProvider).map(pl=>(<div key={pl.id} className="rounded-lg border border-white/10 bg-black/30 p-2.5"><div className="flex items-center justify-between gap-1"><b className="text-xs leading-tight">{pl.name}</b><span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${pl.provider==="Audiomack"?"bg-[#ff7a1a] text-black":"bg-[var(--cyan)] text-black"}`}>{pl.provider}</span></div><div className="text-[10px] text-white/50 mt-0.5">{pl.trackCount} tracks • Licensed for LIVE</div><ol className="mt-2 space-y-1 text-[11px] text-white/70">{pl.tracks.map(t=><li key={t.title} className="truncate">♪ {t.title} <span className="text-white/40">— {t.artist}</span></li>)}</ol><label className="block text-[10px] text-white/55 mt-2">Load to pad<select value={loadTargets[pl.id]||"M1"} onChange={e=>setLoadTargets(s=>({...s,[pl.id]:e.target.value}))} aria-label={`Load ${pl.name} to pad`}>{musicPads.map(mp=><option key={mp.id} value={mp.id}>{mp.id} • {mp.playlist}</option>)}</select></label><button onClick={()=>loadPlaylistToPad(pl)} className="w-full mt-2 bg-[#a06bff] hover:bg-[#b07bff] text-white text-xs font-bold py-2 rounded-lg">Load to Pad {loadTargets[pl.id]||"M1"}</button></div>))}</div>}
         </div>
 
@@ -420,7 +424,7 @@ export function FloatingSoundMixer({ embed = false, variant = "full", onLog }: {
           <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-display tracking-wider flex items-center gap-2"><ListMusic size={18} className="text-[#a06bff]"/> MUSIC BANK v2 • API ARCHITECTURE</h2><span className="text-[10px] font-bold bg-[#00ff9d]/15 text-[#00ff9d] px-2 py-1 rounded-full">AUDIOMACK + TIKTOK SOUNDS ONLY</span></div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 mt-3">
             {[
-              ["music_providers","provider • access_token_encrypted • is_connected","Audiomack ✓ / TikTok Sounds ✓"],
+              ["music_providers","provider • access_token_encrypted • is_connected","Audiomack ✓ / Cleared Library ✓"],
               ["music_tracks","title • artist • source audiomack / tiktok_sounds • file_url • license • is_cleared_for_live = true","Only cleared tracks stream"],
               ["music_playlists","id • provider • name • track_count","3 playlists per provider"],
               ["music_playlist_items","playlist_id • track_id • position","3 tracks shown per playlist"],
@@ -429,7 +433,7 @@ export function FloatingSoundMixer({ embed = false, variant = "full", onLog }: {
           <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
             <div className="text-[11px] font-bold tracking-widest text-white/60">OAUTH FLOW</div>
             <div className="flex flex-wrap items-center gap-1.5 mt-2 text-[11px] font-bold">{["User","Connect Audiomack OAuth","Token","Pull Playlists","Stream from CDN","Pad","Web OBS","TikTok LIVE"].map((s,i)=>(<span key={s} className="flex items-center gap-1.5"><span className="bg-[#ff7a1a]/15 text-[#ffb066] border border-[#ff7a1a]/40 px-2 py-1 rounded-full whitespace-nowrap">{s}</span>{i<7 && <span className="text-white/40">→</span>}</span>))}</div>
-            <div className="flex flex-wrap items-center gap-1.5 mt-2 text-[11px] font-bold">{["User","Connect TikTok Sounds OAuth","Token","Pull Playlists","Stream from CDN","Pad","Web OBS","TikTok LIVE"].map((s,i)=>(<span key={s} className="flex items-center gap-1.5"><span className="bg-[var(--cyan)]/10 text-[#7af2ff] border border-[var(--cyan)]/40 px-2 py-1 rounded-full whitespace-nowrap">{s}</span>{i<7 && <span className="text-white/40">→</span>}</span>))}</div>
+            <div className="flex flex-wrap items-center gap-1.5 mt-2 text-[11px] font-bold">{["User","Connect Cleared Library","Ingest MP3 URLs","Pull Playlists","Stream from CDN","Pad","Web OBS","Go LIVE"].map((s,i)=>(<span key={s} className="flex items-center gap-1.5"><span className="bg-[#9de64e]/15 text-[#d4ff9a] border border-[#9de64e]/40 px-2 py-1 rounded-full whitespace-nowrap">{s}</span>{i<7 && <span className="text-white/40">→</span>}</span>))}</div>
             <div className="mt-3 rounded-lg bg-[#ff3b5c]/10 border border-[#ff3b5c]/35 p-2.5 flex flex-wrap items-center gap-2"><ShieldAlert size={16} className="text-[#ff3b5c]"/><p className="text-xs flex-1 min-w-[220px]"><b className="text-[#ff8aa0]">BLOCK RULE:</b> If source = itunes / spotify / youtube_music → <b>BLOCK with error.</b> Those sources are private listening only.</p><div className="flex flex-wrap gap-1.5">{["Spotify","iTunes","YouTube Music"].map(s=><button key={s} onClick={()=>blockAttempt(s)} className="text-[11px] font-bold bg-[#ff3b5c] text-white px-2.5 py-1.5 rounded-lg">Block {s}</button>)}</div></div>
           </div>
           <div className="mt-3 rounded-xl border border-white/10 bg-black/40 p-3">
@@ -471,7 +475,7 @@ export function FloatingSoundMixer({ embed = false, variant = "full", onLog }: {
       </main>}
       {(floating || floaterOnly) && <div className="fixed z-50 pointer-events-none" style={{left:pos.x, top:pos.y, width:"min(860px, calc(100vw - 24px))"}}><div className="pointer-events-auto max-h-[calc(100vh-110px)] overflow-y-auto thin-scroll rounded-[18px]">{floater}</div></div>}
       {toast && <div role="status" className="fixed left-1/2 -translate-x-1/2 bottom-5 z-[60] bg-[#00e5ff] text-black font-bold text-sm px-4 py-2.5 rounded-full shadow-[0_0_30px_rgba(0,229,255,.6)] flex items-center gap-2 max-w-[calc(100vw-24px)]"><Music size={16}/><span className="truncate">{toast}</span><button onClick={()=>setToast(null)} className="p-0.5" aria-label="Dismiss notification"><X size={15}/></button></div>}
-      {floaterOnly ? null : <footer className="max-w-[1280px] mx-auto px-5 pb-8 text-center text-[11px] text-white/35 flex items-center justify-center gap-2"><Heart size={12} className="text-[#ff2d78]"/> TIKCAST LIVE • Licensed Music Bank • Audiomack + TikTok Sounds only • CDN stream • <SlidersHorizontal size={12}/> Drag the header to move the floater.</footer>}
+      {floaterOnly ? null : <footer className="max-w-[1280px] mx-auto px-5 pb-8 text-center text-[11px] text-white/35 flex items-center justify-center gap-2"><Heart size={12} className="text-[#ff2d78]"/> TIKCAST LIVE • Licensed Music Bank • Audiomack + Cleared Library only • CDN stream • <SlidersHorizontal size={12}/> Drag the header to move the floater.</footer>}
     </div>
   );
 }

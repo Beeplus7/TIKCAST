@@ -27,6 +27,7 @@ import {
 import { HealthScoreDial } from "./HealthScoreDial";
 import { TerminalLog } from "./TerminalLog";
 import { ShopPanel } from "./ShopPanel";
+import { MusicBankPanel } from "./MusicBankPanel";
 import { FloatingSoundMixer } from "./FloatingSoundMixer";
 import {
   WALLPAPERS,
@@ -41,6 +42,7 @@ import {
   type Wallpaper,
 } from "@/lib/studio";
 import { CHANNEL_ID, GATEWAY_API, isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { musicApiBase } from "@/lib/music-api";
 import { CanvasCompositor } from "@/lib/web-obs/compositor";
 import { AudioMixer } from "@/lib/web-obs/audio-mixer";
 import { startWebStudio, WebObsPublisher } from "@/lib/web-obs/publisher";
@@ -105,6 +107,28 @@ export function CommandCenter() {
   };
   const pushLog = (m: string) => setLogs((p) => [...p.slice(-40), m]);
 
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const music = p.get("music");
+    if (music === "tiktok_connected") {
+      pushLog("[MUSIC] TikTok Sounds connected via OAuth — sandbox or production login");
+      showToast("TikTok Sounds connected");
+      window.history.replaceState({}, "", "/command-center");
+    }
+    if (music === "audiomack_connected") {
+      pushLog("[MUSIC] Audiomack connected via OAuth");
+      showToast("Audiomack connected");
+      window.history.replaceState({}, "", "/command-center");
+    }
+    if (music === "tiktok_error") {
+      const reason = p.get("reason") || "TikTok login failed";
+      pushLog(`[MUSIC] TikTok OAuth failed — ${reason}`);
+      showToast("TikTok login failed — check sandbox target user + redirect URI");
+      window.history.replaceState({}, "", "/command-center");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const isWebPath = () => {
     if (studioMode === "web") return true;
     if (studioMode === "desktop") return false;
@@ -167,7 +191,7 @@ export function CommandCenter() {
 
   useEffect(() => {
     const shopApi = process.env.NEXT_PUBLIC_SHOP_ENGINE_URL || "http://localhost:3002";
-    const musicApi = process.env.NEXT_PUBLIC_MUSIC_ENGINE_URL || "http://localhost:3003";
+    const musicApi = musicApiBase();
     const obsApi = process.env.NEXT_PUBLIC_OBS_CONTROLLER_URL || "http://localhost:3011";
     const tick = async () => {
       const next: Record<string, string> = {};
@@ -895,6 +919,10 @@ export function CommandCenter() {
               </div>
             </div>
 
+            <MusicBankPanel
+              onLog={(msg) => pushLog(msg)}
+              onNowPlaying={() => {}}
+            />
             <ShopPanel
               onLog={(msg) => setLogs((l) => [msg, ...l].slice(0, 80))}
             />
@@ -903,7 +931,7 @@ export function CommandCenter() {
                 <div>
                   <h3 className="text-sm font-bold tracking-wider text-[#cdb2ff]">DJ20 FLOATING MIXER</h3>
                   <p className="mt-1 text-[11px] text-white/55">
-                    Main sound card — pads, knobs, Audiomack + TikTok Sounds Music Bank
+                    Main sound card — pads, knobs, Audiomack + Cleared Library Music Bank
                   </p>
                 </div>
                 <Link

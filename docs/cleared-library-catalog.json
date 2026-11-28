@@ -1,0 +1,29 @@
+{
+  "description": "Cleared tracks for LIVE — upload your own MP3 URLs or use YouTube Audio Library exports hosted on your CDN.",
+  "playlists": [
+    {
+      "name": "Live Bed — Warmup",
+      "tracks": [
+        { "title": "Studio Glow", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3" },
+        { "title": "Soft Count-in", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3" },
+        { "title": "Opening Pulse", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3" }
+      ]
+    },
+    {
+      "name": "Hype — Transitions",
+      "tracks": [
+        { "title": "Crowd Lift", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3" },
+        { "title": "Break Beat Clean", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3" },
+        { "title": "Segment Sting", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-6.mp3" }
+      ]
+    },
+    {
+      "name": "Talk-over — Calm",
+      "tracks": [
+        { "title": "Low Key Groove", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3" },
+        { "title": "Host Underscore", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3" },
+        { "title": "Safe Outro", "artist": "TIKCAST Cleared", "stream_url": "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3" }
+      ]
+    }
+  ]
+}

@@ -12,11 +12,13 @@ import {
   Radio,
 } from "lucide-react";
 import { CHANNEL_ID } from "@/lib/supabase";
+import { musicApiBase } from "@/lib/music-api";
 
-const MUSIC_API = process.env.NEXT_PUBLIC_MUSIC_ENGINE_URL || "http://localhost:3003";
+const MUSIC_API = musicApiBase();
 
 const PROVIDERS = [
-  { id: "tiktok_sounds", label: "TikTok Sounds" },
+  { id: "audiomack", label: "Audiomack" },
+  { id: "cleared_library", label: "Cleared Library" },
   { id: "epidemic", label: "Epidemic" },
   { id: "artlist", label: "Artlist" },
   { id: "soundstripe", label: "Soundstripe" },

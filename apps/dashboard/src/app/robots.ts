@@ -5,7 +5,17 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: ["/", "/readiness", "/production", "/live-test", "/features", "/pricing"],
+        allow: [
+          "/",
+          "/terms",
+          "/privacy",
+          "/about",
+          "/readiness",
+          "/production",
+          "/live-test",
+          "/features",
+          "/pricing",
+        ],
         disallow: ["/login", "/api/"],
       },
       {
@@ -21,7 +31,7 @@ export default function robots(): MetadataRoute.Robots {
         allow: "/",
       },
     ],
-    sitemap: "https://tikcast.aikova.co.uk/sitemap.xml",
-    host: "https://tikcast.aikova.co.uk",
+    sitemap: "https://tikcast.cloud/sitemap.xml",
+    host: "https://tikcast.cloud",
   };
 }
