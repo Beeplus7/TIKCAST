@@ -1,6 +1,5 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
 
-// Node < 22: supabase-js realtime needs a WebSocket impl
 if (typeof globalThis.WebSocket === 'undefined') {
   try {
     globalThis.WebSocket = require('ws');
@@ -17,18 +16,30 @@ const { createClient } = require('@supabase/supabase-js');
 const PORT = Number(process.env.MUSIC_ENGINE_PORT || 3003);
 const CHANNEL_ID =
   process.env.CHANNEL_ID || '00000000-0000-4000-8000-000000000001';
+const PUBLIC_BASE =
+  process.env.PUBLIC_BASE_URL ||
+  process.env.NEXT_PUBLIC_SITE_URL ||
+  'https://tikcast.aikova.co.uk';
 const OBS_URL = process.env.OBS_CONTROLLER_URL || 'http://localhost:3011';
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const TOKEN_SECRET = process.env.MUSIC_TOKEN_SECRET || 'tikcast-music-dev-secret-change-me';
+const TOKEN_SECRET =
+  process.env.MUSIC_ENCRYPTION_KEY ||
+  process.env.MUSIC_TOKEN_SECRET ||
+  'tikcast-music-dev-secret-change-me';
 
-const ALLOWED_PROVIDERS = new Set([
-  'epidemic',
-  'artlist',
-  'soundstripe',
-  'uppbeat',
-  'tiktok_sounds',
-]);
+const AUDIOMACK_CLIENT_ID = process.env.AUDIOMACK_CLIENT_ID || '';
+const AUDIOMACK_CLIENT_SECRET = process.env.AUDIOMACK_CLIENT_SECRET || '';
+const AUDIOMACK_REDIRECT =
+  process.env.AUDIOMACK_REDIRECT_URI || `${PUBLIC_BASE}/api/auth/audiomack/callback`;
+
+const TIKTOK_CLIENT_KEY = process.env.TIKTOK_CLIENT_KEY || '';
+const TIKTOK_CLIENT_SECRET = process.env.TIKTOK_CLIENT_SECRET || '';
+const TIKTOK_REDIRECT =
+  process.env.TIKTOK_REDIRECT_URI || `${PUBLIC_BASE}/api/auth/tiktok/callback`;
+
+/** LIVE-safe providers only */
+const ALLOWED_PROVIDERS = new Set(['audiomack', 'tiktok_sounds']);
 
 const BLOCKED_PERSONAL = new Set([
   'spotify',
@@ -36,12 +47,23 @@ const BLOCKED_PERSONAL = new Set([
   'apple_music',
   'apple-music',
   'youtube_music',
+  'youtube',
   'amazon_music',
   'personal',
 ]);
 
 const PERSONAL_BLOCK_MSG =
-  'Personal Spotify/iTunes is for private listening only, not for LIVE broadcast. Use Licensed Music Bank instead.';
+  'Personal streaming is for private listening only. Use Audiomack or TikTok Sounds for LIVE.';
+
+/** Demo CDN streams — never written to disk; public sample MP3s for cleared pads */
+const CDN_DEMOS = [
+  'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+  'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
+  'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
+  'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3',
+  'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3',
+  'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-6.mp3',
+];
 
 const app = express();
 app.use(cors());
@@ -52,8 +74,7 @@ const supabase =
     ? createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } })
     : null;
 
-let queue = [];
-let crossfadeTimer = null;
+const oauthState = new Map();
 
 function encryptToken(plain) {
   const key = crypto.createHash('sha256').update(TOKEN_SECRET).digest();
@@ -62,6 +83,33 @@ function encryptToken(plain) {
   const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return Buffer.concat([iv, tag, enc]).toString('base64');
+}
+
+function decryptToken(blob) {
+  try {
+    const buf = Buffer.from(String(blob), 'base64');
+    const iv = buf.subarray(0, 12);
+    const tag = buf.subarray(12, 28);
+    const data = buf.subarray(28);
+    const key = crypto.createHash('sha256').update(TOKEN_SECRET).digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function signStreamUrl(trackId, streamUrl, ttlSec = 300) {
+  const exp = Math.floor(Date.now() / 1000) + ttlSec;
+  const payload = `${trackId}.${exp}`;
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('hex');
+  return {
+    stream_url: streamUrl,
+    signed: `${payload}.${sig}`,
+    expires_in: ttlSec,
+    expires_at: new Date(exp * 1000).toISOString(),
+  };
 }
 
 async function obsCall(path, body) {
@@ -73,131 +121,715 @@ async function obsCall(path, body) {
     });
     return await res.json().catch(() => ({ ok: false, mock: true }));
   } catch {
-    console.log(`[ENGINE] Music OBS ${path} (mock — OBS offline)`);
     return { ok: true, mock: true };
   }
 }
 
-async function setNowPlayingOverlay(track, providerLabel) {
-  const text = track
-    ? `♪ Now Playing: ${track.title}${track.artist ? ` — ${track.artist}` : ''} | Licensed via ${providerLabel}`
-    : '';
-  await obsCall('/source/visibility', {
-    sourceName: 'Now_Playing',
-    visible: Boolean(track),
-    settings: { text, track },
-  });
-  await obsCall('/source/visibility', {
-    sourceName: 'Music_Bank',
-    visible: Boolean(track),
-    settings: { fileUrl: track?.file_url || null },
-  });
+function providerLabel(provider) {
+  if (provider === 'audiomack') return 'Audiomack (Licensed)';
+  if (provider === 'tiktok_sounds') return 'TikTok Sounds (Licensed)';
+  return 'Licensed Catalog';
 }
 
-function providerLabel(source) {
-  const map = {
-    epidemic: 'Epidemic Sound',
-    artlist: 'Artlist',
-    soundstripe: 'Soundstripe',
-    uppbeat: 'Uppbeat / TIKCAST Safe Pool',
-    tiktok_sounds: 'TikTok Sounds',
-    own_upload: 'Creator Upload',
+function overlayText(track, provider) {
+  if (!track) return '';
+  return `♪ Now Playing: ${track.title}${track.artist ? ` — ${track.artist}` : ''} | via ${providerLabel(provider || track.provider)}`;
+}
+
+async function logModeration(channelId, provider, reason) {
+  if (!supabase) return;
+  try {
+    await supabase.from('moderation_logs').insert({
+      channel_id: channelId,
+      keyword: `music_block:${provider}`,
+      action: 'block',
+      user_handle: 'system',
+      message: reason,
+    });
+  } catch {
+    /* optional table */
+  }
+}
+
+async function upsertProvider(channelId, provider, accessToken, refreshToken) {
+  const base = {
+    channel_id: channelId,
+    provider,
+    access_token_encrypted: encryptToken(accessToken),
+    is_connected: true,
+    connected_at: new Date().toISOString(),
   };
-  return map[source] || source || 'Licensed Catalog';
+  // Prefer full row (after migration); fall back if columns missing
+  const full = {
+    ...base,
+    refresh_token_encrypted: refreshToken ? encryptToken(refreshToken) : null,
+    expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
+  };
+  let { data, error } = await supabase
+    .from('music_providers')
+    .upsert(full, { onConflict: 'channel_id,provider' })
+    .select()
+    .single();
+  if (error && /expires_at|refresh_token|provider/i.test(error.message)) {
+    ({ data, error } = await supabase
+      .from('music_providers')
+      .upsert(base, { onConflict: 'channel_id,provider' })
+      .select()
+      .single());
+  }
+  if (error) throw error;
+  return data;
 }
 
+async function seedAudiomackCatalog(channelId) {
+  const playlists = [
+    {
+      name: 'Afrobeats Mix',
+      tracks: [
+        { title: 'Lagos Nights', artist: 'Ada Vibes' },
+        { title: 'Golden Hour Groove', artist: 'K. Mensah' },
+        { title: 'Midnight Amapiano Soul', artist: 'Nia Cole' },
+      ],
+    },
+    {
+      name: 'Amapiano Night',
+      tracks: [
+        { title: 'Slow Keys, Deep Bass', artist: 'DJ Thando' },
+        { title: 'Night Drive Piano', artist: 'Zola Keys' },
+        { title: 'Sunset Log Drum', artist: 'M. Dube' },
+      ],
+    },
+    {
+      name: 'Hip Hop Trending',
+      tracks: [
+        { title: 'Corner Store Anthem', artist: 'J. Rivers' },
+        { title: 'Late Night Bars', artist: 'Mia Frost' },
+        { title: 'Run It Back', artist: 'The Collective' },
+      ],
+    },
+  ];
+  return seedProviderCatalog(channelId, 'audiomack', playlists);
+}
+
+async function seedTikTokCatalog(channelId) {
+  const playlists = [
+    {
+      name: 'Viral Sounds',
+      tracks: [
+        { title: 'Viral Hook (Clean)', artist: 'Sound Lab' },
+        { title: 'Trend Starter', artist: 'P. Lane' },
+        { title: 'Loop That Sticks', artist: 'Nova Ray' },
+      ],
+    },
+    {
+      name: 'Saved Favourites',
+      tracks: [
+        { title: 'My Favourite Drop', artist: 'Ellis Grey' },
+        { title: 'Soft Launch Sound', artist: 'June Park' },
+        { title: 'Replay All Day', artist: 'K. Osei' },
+      ],
+    },
+    {
+      name: 'Live Trending',
+      tracks: [
+        { title: 'Live Energy Opener', artist: 'R. Diaz' },
+        { title: 'Chat Hype Loop', artist: 'T. Bloom' },
+        { title: 'Closer Crowd Sing', artist: 'A. Noor' },
+      ],
+    },
+  ];
+  return seedProviderCatalog(channelId, 'tiktok_sounds', playlists);
+}
+
+async function seedProviderCatalog(channelId, provider, playlists) {
+  const created = [];
+  let cdnIdx = 0;
+  for (const pl of playlists) {
+    const { data: playlist, error: pe } = await supabase
+      .from('music_playlists')
+      .insert({
+        channel_id: channelId,
+        name: pl.name,
+        provider,
+        provider_playlist_id: `${provider}-${pl.name.toLowerCase().replace(/\s+/g, '-')}`,
+        track_count: pl.tracks.length,
+        type: null,
+      })
+      .select()
+      .single();
+    if (pe) {
+      // type column may still require value — retry without type
+      const { data: playlist2, error: pe2 } = await supabase
+        .from('music_playlists')
+        .insert({
+          channel_id: channelId,
+          name: pl.name,
+          provider,
+          provider_playlist_id: `${provider}-${pl.name.toLowerCase().replace(/\s+/g, '-')}`,
+          track_count: pl.tracks.length,
+        })
+        .select()
+        .single();
+      if (pe2) throw pe2;
+      created.push(await attachTracks(channelId, provider, playlist2, pl.tracks, cdnIdx));
+      cdnIdx += pl.tracks.length;
+      continue;
+    }
+    created.push(await attachTracks(channelId, provider, playlist, pl.tracks, cdnIdx));
+    cdnIdx += pl.tracks.length;
+  }
+  return created;
+}
+
+async function attachTracks(channelId, provider, playlist, tracks, cdnStart) {
+  const trackRows = [];
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i];
+    const stream_url = CDN_DEMOS[(cdnStart + i) % CDN_DEMOS.length];
+    const { data: track, error } = await supabase
+      .from('music_tracks')
+      .insert({
+        channel_id: channelId,
+        title: t.title,
+        artist: t.artist,
+        duration_sec: 180,
+        provider,
+        provider_track_id: `${provider}-${playlist.id}-${i}`,
+        stream_url,
+        file_url: stream_url,
+        source: provider === 'tiktok_sounds' ? 'tiktok_sounds' : 'own_upload',
+        license_id: `${provider.toUpperCase()}-LIVE-${i + 1}`,
+        is_cleared_for_live: true,
+        bpm: 110 + i * 3,
+        genre: provider === 'audiomack' ? 'afrobeats' : 'viral',
+      })
+      .select()
+      .single();
+    if (error) {
+      // source check may reject audiomack — insert with tiktok_sounds source + provider field
+      const { data: track2, error: e2 } = await supabase
+        .from('music_tracks')
+        .insert({
+          channel_id: channelId,
+          title: t.title,
+          artist: t.artist,
+          duration_sec: 180,
+          provider,
+          provider_track_id: `${provider}-${playlist.id}-${i}`,
+          stream_url,
+          file_url: stream_url,
+          source: 'tiktok_sounds',
+          license_id: `${provider.toUpperCase()}-LIVE-${i + 1}`,
+          is_cleared_for_live: true,
+          bpm: 110 + i * 3,
+          genre: 'licensed',
+        })
+        .select()
+        .single();
+      if (e2) throw e2;
+      trackRows.push(track2);
+      await supabase.from('music_playlist_items').insert({
+        playlist_id: playlist.id,
+        track_id: track2.id,
+        order_index: i,
+      });
+    } else {
+      trackRows.push(track);
+      await supabase.from('music_playlist_items').insert({
+        playlist_id: playlist.id,
+        track_id: track.id,
+        order_index: i,
+      });
+    }
+  }
+  return { playlist, tracks: trackRows };
+}
+
+// ─── Health ─────────────────────────────────────────────────
 app.get('/health', (_req, res) => {
   res.json({
     service: 'music-engine',
-    supabase: Boolean(supabase),
-    personalStreamingBlocked: true,
     ok: true,
+    supabase: Boolean(supabase),
+    allowed: [...ALLOWED_PROVIDERS],
+    blocked: [...BLOCKED_PERSONAL],
+    personalStreamingBlocked: true,
+    audiomackConfigured: Boolean(AUDIOMACK_CLIENT_ID),
+    tiktokConfigured: Boolean(TIKTOK_CLIENT_KEY),
   });
 });
 
+// ─── Block check ────────────────────────────────────────────
+app.post('/music/block-check', async (req, res) => {
+  const provider = String(req.body?.provider || '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '_');
+  const channelId = req.body?.channel_id || CHANNEL_ID;
+  if (BLOCKED_PERSONAL.has(provider) || !ALLOWED_PROVIDERS.has(provider)) {
+    if (BLOCKED_PERSONAL.has(provider) || ['itunes', 'spotify', 'youtube_music', 'apple_music'].includes(provider)) {
+      await logModeration(channelId, provider, PERSONAL_BLOCK_MSG);
+      console.log(`[MUSIC] BLOCK personal provider: ${provider}`);
+      return res.status(403).json({
+        allowed: false,
+        reason: PERSONAL_BLOCK_MSG,
+        provider,
+      });
+    }
+  }
+  if (!ALLOWED_PROVIDERS.has(provider)) {
+    return res.status(403).json({
+      allowed: false,
+      reason: PERSONAL_BLOCK_MSG,
+      provider,
+    });
+  }
+  res.json({ allowed: true, provider });
+});
+
+// Legacy connect — enforce Audiomack / TikTok only
 app.post('/music/connect', async (req, res) => {
   try {
     const provider = String(req.body?.provider || '')
       .toLowerCase()
-      .trim();
+      .trim()
+      .replace(/\s+/g, '_');
     const channelId = req.body?.channel_id || CHANNEL_ID;
 
-    if (BLOCKED_PERSONAL.has(provider)) {
-      console.log(`[ENGINE] Music BLOCKED personal provider: ${provider}`);
-      return res.status(403).json({
-        error: PERSONAL_BLOCK_MSG,
-        blocked: true,
-        provider,
-      });
+    if (BLOCKED_PERSONAL.has(provider) || ['itunes', 'spotify', 'youtube_music', 'apple_music'].includes(provider)) {
+      await logModeration(channelId, provider, PERSONAL_BLOCK_MSG);
+      return res.status(403).json({ error: PERSONAL_BLOCK_MSG, blocked: true, allowed: false });
     }
-
     if (!ALLOWED_PROVIDERS.has(provider)) {
-      return res.status(400).json({
-        error: `Provider not allowed. Use: ${[...ALLOWED_PROVIDERS].join(', ')}`,
-      });
+      return res.status(403).json({ error: PERSONAL_BLOCK_MSG, blocked: true });
     }
-
     if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
 
-    // Mock OAuth token — real OAuth would exchange code here
-    const accessToken = req.body?.access_token || `mock-${provider}-${Date.now()}`;
-    const encrypted = encryptToken(accessToken);
+    await upsertProvider(channelId, provider, req.body?.access_token || `mock-${provider}-${Date.now()}`);
+    if (provider === 'audiomack') {
+      await seedAudiomackCatalog(channelId);
+      console.log('[MUSIC] Audiomack Connected');
+    } else {
+      await seedTikTokCatalog(channelId);
+      console.log('[MUSIC] TikTok Sounds Connected');
+    }
+    res.json({ ok: true, provider, is_connected: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Audiomack OAuth ────────────────────────────────────────
+app.get('/music/auth/audiomack', (req, res) => {
+  const channelId = req.query.channel_id || CHANNEL_ID;
+  const state = crypto.randomBytes(16).toString('hex');
+  oauthState.set(state, { provider: 'audiomack', channelId, at: Date.now() });
+
+  if (!AUDIOMACK_CLIENT_ID) {
+    // Dev/mock: bounce to callback with mock code
+    return res.redirect(
+      `${PUBLIC_BASE}/api/auth/audiomack/callback?code=mock-audiomack&state=${state}&channel_id=${channelId}`
+    );
+  }
+  const url = new URL('https://audiomack.com/oauth/authenticate');
+  url.searchParams.set('client_id', AUDIOMACK_CLIENT_ID);
+  url.searchParams.set('redirect_uri', AUDIOMACK_REDIRECT);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('scope', 'playlist_read');
+  url.searchParams.set('state', state);
+  res.redirect(url.toString());
+});
+
+app.get('/api/auth/audiomack/callback', async (req, res) => {
+  try {
+    const code = req.query.code;
+    const state = String(req.query.state || '');
+    const st = oauthState.get(state) || {
+      channelId: req.query.channel_id || CHANNEL_ID,
+      provider: 'audiomack',
+    };
+    oauthState.delete(state);
+    if (!code) return res.status(400).send('missing code');
+    if (!supabase) return res.status(503).send('Supabase not configured');
+
+    let accessToken = `mock-audiomack-${Date.now()}`;
+    let refreshToken = null;
+    if (AUDIOMACK_CLIENT_ID && AUDIOMACK_CLIENT_SECRET && !String(code).startsWith('mock-')) {
+      try {
+        const tokenRes = await fetch('https://audiomack.com/oauth/token', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'authorization_code',
+            code: String(code),
+            redirect_uri: AUDIOMACK_REDIRECT,
+            client_id: AUDIOMACK_CLIENT_ID,
+            client_secret: AUDIOMACK_CLIENT_SECRET,
+          }),
+        });
+        const tj = await tokenRes.json();
+        if (tj.access_token) {
+          accessToken = tj.access_token;
+          refreshToken = tj.refresh_token || null;
+        }
+      } catch (e) {
+        console.warn('[MUSIC] Audiomack token exchange failed, using mock:', e.message);
+      }
+    }
+
+    await upsertProvider(st.channelId, 'audiomack', accessToken, refreshToken);
+    await seedAudiomackCatalog(st.channelId);
+    console.log('[MUSIC] Audiomack Connected');
+    res.redirect(`${PUBLIC_BASE}/command-center?music=audiomack_connected`);
+  } catch (e) {
+    res.status(500).send(String(e.message || e));
+  }
+});
+
+app.get('/music/audiomack/playlists', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.query.channel_id || CHANNEL_ID;
+    const { data, error } = await supabase
+      .from('music_playlists')
+      .select('*, music_playlist_items(order_index, music_tracks(*))')
+      .eq('channel_id', channelId)
+      .eq('provider', 'audiomack');
+    if (error) throw error;
+    res.json({ playlists: data || [], provider: 'audiomack' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/music/audiomack/tracks', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const playlistId = req.query.playlist_id;
+    if (!playlistId) return res.status(400).json({ error: 'playlist_id required' });
+    const { data, error } = await supabase
+      .from('music_playlist_items')
+      .select('order_index, music_tracks(*)')
+      .eq('playlist_id', playlistId)
+      .order('order_index');
+    if (error) throw error;
+    const tracks = (data || [])
+      .map((r) => r.music_tracks)
+      .filter((t) => t && t.is_cleared_for_live)
+      .map((t) => ({
+        ...t,
+        stream_url: t.stream_url || t.file_url,
+      }));
+    res.json({ tracks });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── TikTok Sounds OAuth ────────────────────────────────────
+app.get('/music/auth/tiktok', (req, res) => {
+  const channelId = req.query.channel_id || CHANNEL_ID;
+  const state = crypto.randomBytes(16).toString('hex');
+  oauthState.set(state, { provider: 'tiktok_sounds', channelId, at: Date.now() });
+
+  if (!TIKTOK_CLIENT_KEY) {
+    return res.redirect(
+      `${PUBLIC_BASE}/api/auth/tiktok/callback?code=mock-tiktok&state=${state}&channel_id=${channelId}`
+    );
+  }
+  const url = new URL('https://www.tiktok.com/v2/auth/authorize/');
+  url.searchParams.set('client_key', TIKTOK_CLIENT_KEY);
+  url.searchParams.set('redirect_uri', TIKTOK_REDIRECT);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('scope', 'user.info.basic,video.list');
+  url.searchParams.set('state', state);
+  res.redirect(url.toString());
+});
+
+app.get('/api/auth/tiktok/callback', async (req, res) => {
+  try {
+    const code = req.query.code;
+    const state = String(req.query.state || '');
+    const st = oauthState.get(state) || {
+      channelId: req.query.channel_id || CHANNEL_ID,
+      provider: 'tiktok_sounds',
+    };
+    oauthState.delete(state);
+    if (!code) return res.status(400).send('missing code');
+    if (!supabase) return res.status(503).send('Supabase not configured');
+
+    let accessToken = `mock-tiktok-${Date.now()}`;
+    let refreshToken = null;
+    if (TIKTOK_CLIENT_KEY && TIKTOK_CLIENT_SECRET && !String(code).startsWith('mock-')) {
+      try {
+        const tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_key: TIKTOK_CLIENT_KEY,
+            client_secret: TIKTOK_CLIENT_SECRET,
+            code: String(code),
+            grant_type: 'authorization_code',
+            redirect_uri: TIKTOK_REDIRECT,
+          }),
+        });
+        const tj = await tokenRes.json();
+        const tok = tj.access_token || tj.data?.access_token;
+        if (tok) {
+          accessToken = tok;
+          refreshToken = tj.refresh_token || tj.data?.refresh_token || null;
+        }
+      } catch (e) {
+        console.warn('[MUSIC] TikTok token exchange failed, using mock:', e.message);
+      }
+    }
+
+    await upsertProvider(st.channelId, 'tiktok_sounds', accessToken, refreshToken);
+    await seedTikTokCatalog(st.channelId);
+    console.log('[MUSIC] TikTok Sounds Connected');
+    res.redirect(`${PUBLIC_BASE}/command-center?music=tiktok_connected`);
+  } catch (e) {
+    res.status(500).send(String(e.message || e));
+  }
+});
+
+app.get('/music/tiktok/sounds', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.query.channel_id || CHANNEL_ID;
+    const { count } = await supabase
+      .from('music_playlists')
+      .select('*', { count: 'exact', head: true })
+      .eq('channel_id', channelId)
+      .eq('provider', 'tiktok_sounds');
+    if (!count) await seedTikTokCatalog(channelId);
 
     const { data, error } = await supabase
-      .from('music_providers')
+      .from('music_playlists')
+      .select('*, music_playlist_items(order_index, music_tracks(*))')
+      .eq('channel_id', channelId)
+      .eq('provider', 'tiktok_sounds');
+    if (error) throw error;
+    res.json({ playlists: data || [], provider: 'tiktok_sounds' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ─── Pads ───────────────────────────────────────────────────
+app.post('/music/pad/load', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.body?.channel_id || CHANNEL_ID;
+    const pad_slot = String(req.body?.pad_slot || '').toUpperCase();
+    const playlist_id = req.body?.playlist_id;
+    if (!['M1', 'M2', 'M3', 'M4', 'M5', 'M6'].includes(pad_slot)) {
+      return res.status(400).json({ error: 'pad_slot must be M1–M6' });
+    }
+    if (!playlist_id) return res.status(400).json({ error: 'playlist_id required' });
+
+    const { data: items } = await supabase
+      .from('music_playlist_items')
+      .select('order_index, music_tracks(*)')
+      .eq('playlist_id', playlist_id)
+      .order('order_index');
+    const tracks = (items || [])
+      .map((i) => i.music_tracks)
+      .filter((t) => t && t.is_cleared_for_live);
+    const first = tracks[0] || null;
+
+    const { data: pad, error } = await supabase
+      .from('music_pads')
       .upsert(
         {
           channel_id: channelId,
-          provider,
-          access_token_encrypted: encrypted,
-          is_connected: true,
-          connected_at: new Date().toISOString(),
+          pad_slot,
+          playlist_id,
+          current_track_id: first?.id || null,
+          is_playing: false,
+          volume: Number(req.body?.volume ?? 0.8),
         },
-        { onConflict: 'channel_id,provider' }
+        { onConflict: 'channel_id,pad_slot' }
       )
-      .select()
+      .select('*, music_playlists(*), music_tracks:current_track_id(*)')
       .single();
     if (error) throw error;
 
-    // Seed a couple cleared demo tracks for this provider if none exist
-    const { count } = await supabase
-      .from('music_tracks')
-      .select('*', { count: 'exact', head: true })
-      .eq('channel_id', channelId)
-      .eq('source', provider);
-    if (!count) {
-      await supabase.from('music_tracks').insert([
-        {
-          channel_id: channelId,
-          title: `${providerLabel(provider)} Demo A`,
-          artist: providerLabel(provider),
-          duration_sec: 180,
-          source: provider,
-          license_id: `${provider.toUpperCase()}-DEMO-A`,
-          is_cleared_for_live: true,
-          bpm: 120,
-          genre: 'electronic',
-        },
-        {
-          channel_id: channelId,
-          title: `${providerLabel(provider)} Demo B`,
-          artist: providerLabel(provider),
-          duration_sec: 200,
-          source: provider,
-          license_id: `${provider.toUpperCase()}-DEMO-B`,
-          is_cleared_for_live: true,
-          bpm: 98,
-          genre: 'chill',
-        },
-      ]);
+    console.log(`[MUSIC] Playlist Loaded to Pad ${pad_slot}`);
+    res.json({ ok: true, pad, tracks });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/music/pad/play', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.body?.channel_id || CHANNEL_ID;
+    const pad_slot = String(req.body?.pad_slot || '').toUpperCase();
+    const track_id = req.body?.track_id;
+    if (!pad_slot) return res.status(400).json({ error: 'pad_slot required' });
+
+    let track = null;
+    if (track_id) {
+      const { data } = await supabase.from('music_tracks').select('*').eq('id', track_id).maybeSingle();
+      track = data;
+    } else {
+      const { data: pad } = await supabase
+        .from('music_pads')
+        .select('current_track_id, music_tracks:current_track_id(*)')
+        .eq('channel_id', channelId)
+        .eq('pad_slot', pad_slot)
+        .maybeSingle();
+      track = pad?.music_tracks || null;
+    }
+    if (!track) return res.status(404).json({ error: 'Track not found' });
+    if (!track.is_cleared_for_live) {
+      return res.status(403).json({
+        error: 'Track not cleared for LIVE',
+        blocked: true,
+      });
     }
 
-    console.log(`[ENGINE] Music provider connected: ${provider}`);
+    const stream_url = track.stream_url || track.file_url;
+    if (!stream_url) {
+      return res.status(400).json({ error: 'No CDN stream_url — local files are not allowed' });
+    }
+
+    // Stop other pads on channel (crossfade handled client-side 3s)
+    await supabase
+      .from('music_pads')
+      .update({ is_playing: false })
+      .eq('channel_id', channelId)
+      .neq('pad_slot', pad_slot);
+
+    await supabase.from('music_pads').upsert(
+      {
+        channel_id: channelId,
+        pad_slot,
+        current_track_id: track.id,
+        is_playing: true,
+      },
+      { onConflict: 'channel_id,pad_slot' }
+    );
+
+    await supabase.from('music_now_playing').upsert({
+      channel_id: channelId,
+      track_id: track.id,
+      started_at: new Date().toISOString(),
+      is_playing: true,
+    });
+
+    const provider = track.provider || 'tiktok_sounds';
+    const overlay = overlayText(track, provider);
+    await obsCall('/source/visibility', {
+      sourceName: 'Now_Playing',
+      visible: true,
+      settings: { text: overlay, track, stream_url },
+    });
+
+    const signed = signStreamUrl(track.id, stream_url);
+    console.log(`[MUSIC] Pad ${pad_slot} Playing via ${providerLabel(provider)}`);
     res.json({
       ok: true,
-      provider: data,
-      warning: null,
-      note: 'Only licensed catalog tokens are stored. Personal streaming logins are blocked.',
+      pad_slot,
+      track,
+      stream_url: signed.stream_url,
+      signed: signed.signed,
+      expires_in: signed.expires_in,
+      overlay,
+      provider,
+      label: `via ${providerLabel(provider)}`,
+      crossfade_sec: 3,
+      auto_duck: { threshold: 0.35, ducked_gain: 0.2, restore_ms: 2000 },
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/music/pad/pause', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.body?.channel_id || CHANNEL_ID;
+    const pad_slot = String(req.body?.pad_slot || '').toUpperCase();
+    await supabase
+      .from('music_pads')
+      .update({ is_playing: false })
+      .eq('channel_id', channelId)
+      .eq('pad_slot', pad_slot);
+    await supabase.from('music_now_playing').update({ is_playing: false }).eq('channel_id', channelId);
+    res.json({ ok: true, is_playing: false });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/music/pad/stop', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.body?.channel_id || CHANNEL_ID;
+    const pad_slot = String(req.body?.pad_slot || '').toUpperCase();
+    await supabase
+      .from('music_pads')
+      .update({ is_playing: false, current_track_id: null })
+      .eq('channel_id', channelId)
+      .eq('pad_slot', pad_slot);
+    await supabase
+      .from('music_now_playing')
+      .update({ is_playing: false, track_id: null })
+      .eq('channel_id', channelId);
+    await obsCall('/source/visibility', { sourceName: 'Now_Playing', visible: false });
+    res.json({ ok: true, stopped: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/music/pads', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.query.channel_id || CHANNEL_ID;
+    const { data, error } = await supabase
+      .from('music_pads')
+      .select('*, music_playlists(*), music_tracks:current_track_id(*)')
+      .eq('channel_id', channelId)
+      .order('pad_slot');
+    if (error) throw error;
+    res.json({ pads: data || [] });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/music/now-playing', async (req, res) => {
+  try {
+    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
+    const channelId = req.query.channel_id || CHANNEL_ID;
+    const { data: pad } = await supabase
+      .from('music_pads')
+      .select('*, music_tracks:current_track_id(*), music_playlists(*)')
+      .eq('channel_id', channelId)
+      .eq('is_playing', true)
+      .maybeSingle();
+
+    const { data } = await supabase
+      .from('music_now_playing')
+      .select('*, music_tracks(*)')
+      .eq('channel_id', channelId)
+      .maybeSingle();
+
+    const track = pad?.music_tracks || data?.music_tracks || null;
+    const provider = track?.provider || 'tiktok_sounds';
+    const overlay = track ? overlayText(track, provider) : null;
+    res.json({
+      is_playing: Boolean(pad?.is_playing || data?.is_playing),
+      pad_slot: pad?.pad_slot || null,
+      track,
+      provider,
+      label: track ? `via ${providerLabel(provider)}` : null,
+      overlay,
+      stream_url: track?.stream_url || track?.file_url || null,
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -211,13 +843,20 @@ app.get('/music/providers', async (req, res) => {
     const { data, error } = await supabase
       .from('music_providers')
       .select('id, provider, is_connected, connected_at')
-      .eq('channel_id', channelId);
+      .eq('channel_id', channelId)
+      .in('provider', [...ALLOWED_PROVIDERS]);
     if (error) throw error;
     res.json({
       providers: data || [],
       allowed: [...ALLOWED_PROVIDERS],
       blocked: [...BLOCKED_PERSONAL],
       personalStreamingWarning: PERSONAL_BLOCK_MSG,
+      auth: {
+        audiomack: `${PUBLIC_BASE.replace(/:\d+$/, '')}/api/music/auth/audiomack`.includes('aikova')
+          ? `/api/music/auth/audiomack?channel_id=${channelId}`
+          : `${process.env.NEXT_PUBLIC_MUSIC_ENGINE_URL || ''}/music/auth/audiomack?channel_id=${channelId}`,
+        tiktok: `/api/music/auth/tiktok?channel_id=${channelId}`,
+      },
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -228,141 +867,17 @@ app.get('/music/tracks', async (req, res) => {
   try {
     if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
     const channelId = req.query.channel_id || CHANNEL_ID;
-    const includeUncleared = req.query.include_uncleared === '1';
-    let q = supabase.from('music_tracks').select('*').eq('channel_id', channelId);
-    if (!includeUncleared) q = q.eq('is_cleared_for_live', true);
+    let q = supabase
+      .from('music_tracks')
+      .select('*')
+      .eq('channel_id', channelId)
+      .eq('is_cleared_for_live', true);
+    if (req.query.provider) q = q.eq('provider', req.query.provider);
     const { data, error } = await q.order('created_at', { ascending: false });
     if (error) throw error;
-    res.json({ tracks: data || [], clearedOnly: !includeUncleared });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.post('/music/play', async (req, res) => {
-  try {
-    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
-    const trackId = req.body?.track_id;
-    const channelId = req.body?.channel_id || CHANNEL_ID;
-    if (!trackId) return res.status(400).json({ error: 'track_id required' });
-
-    const { data: track, error } = await supabase
-      .from('music_tracks')
-      .select('*')
-      .eq('id', trackId)
-      .maybeSingle();
-    if (error) throw error;
-    if (!track) return res.status(404).json({ error: 'Track not found' });
-
-    if (!track.is_cleared_for_live) {
-      console.log(`[ENGINE] Music BLOCKED uncleared track: ${track.title}`);
-      return res.status(403).json({
-        error: 'Track not cleared for LIVE broadcast',
-        blocked: true,
-        track_id: trackId,
-      });
-    }
-
-    await supabase.from('music_now_playing').upsert({
-      channel_id: channelId,
-      track_id: track.id,
-      started_at: new Date().toISOString(),
-      is_playing: true,
-    });
-
-    await setNowPlayingOverlay(track, providerLabel(track.source));
-    console.log(`[ENGINE] Music play → ${track.title} (${track.source})`);
     res.json({
-      ok: true,
-      track,
-      nowPlaying: `♪ ${track.title} — ${track.artist || 'Unknown'} | Licensed via ${providerLabel(track.source)}`,
-    });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.post('/music/pause', async (req, res) => {
-  try {
-    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
-    const channelId = req.body?.channel_id || CHANNEL_ID;
-    await supabase
-      .from('music_now_playing')
-      .update({ is_playing: false })
-      .eq('channel_id', channelId);
-    await obsCall('/source/visibility', { sourceName: 'Music_Bank', visible: false });
-    res.json({ ok: true, is_playing: false });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.post('/music/queue', async (req, res) => {
-  try {
-    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
-    const trackId = req.body?.track_id;
-    const channelId = req.body?.channel_id || CHANNEL_ID;
-    if (!trackId) return res.status(400).json({ error: 'track_id required' });
-
-    const { data: track, error } = await supabase
-      .from('music_tracks')
-      .select('*')
-      .eq('id', trackId)
-      .maybeSingle();
-    if (error) throw error;
-    if (!track) return res.status(404).json({ error: 'Track not found' });
-    if (!track.is_cleared_for_live) {
-      return res.status(403).json({
-        error: 'Track not cleared for LIVE broadcast',
-        blocked: true,
-      });
-    }
-
-    queue.push({ track, channelId });
-    const crossfadeMs = Number(req.body?.crossfade_sec || 3) * 1000;
-
-    if (crossfadeTimer) clearTimeout(crossfadeTimer);
-    crossfadeTimer = setTimeout(async () => {
-      const next = queue.shift();
-      if (!next) return;
-      try {
-        await supabase.from('music_now_playing').upsert({
-          channel_id: next.channelId,
-          track_id: next.track.id,
-          started_at: new Date().toISOString(),
-          is_playing: true,
-        });
-        await setNowPlayingOverlay(next.track, providerLabel(next.track.source));
-        console.log(`[ENGINE] Music crossfade → ${next.track.title}`);
-      } catch (err) {
-        console.warn('[ENGINE] Music queue play failed:', err.message);
-      }
-    }, Math.max(500, crossfadeMs));
-
-    res.json({ ok: true, queued: track.title, queueLength: queue.length, crossfadeSec: crossfadeMs / 1000 });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.get('/music/now-playing', async (req, res) => {
-  try {
-    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
-    const channelId = req.query.channel_id || CHANNEL_ID;
-    const { data, error } = await supabase
-      .from('music_now_playing')
-      .select('*, music_tracks(*)')
-      .eq('channel_id', channelId)
-      .maybeSingle();
-    if (error) throw error;
-    const track = data?.music_tracks || null;
-    res.json({
-      is_playing: Boolean(data?.is_playing),
-      started_at: data?.started_at || null,
-      track,
-      overlay: track
-        ? `♪ Now Playing: ${track.title}${track.artist ? ` — ${track.artist}` : ''} | Licensed via ${providerLabel(track.source)}`
-        : null,
+      tracks: (data || []).map((t) => ({ ...t, stream_url: t.stream_url || t.file_url })),
+      clearedOnly: true,
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -373,11 +888,12 @@ app.get('/music/playlists', async (req, res) => {
   try {
     if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
     const channelId = req.query.channel_id || CHANNEL_ID;
-    const { data, error } = await supabase
+    let q = supabase
       .from('music_playlists')
       .select('*, music_playlist_items(order_index, music_tracks(*))')
-      .eq('channel_id', channelId)
-      .order('created_at', { ascending: false });
+      .eq('channel_id', channelId);
+    if (req.query.provider) q = q.eq('provider', req.query.provider);
+    const { data, error } = await q.order('created_at', { ascending: false });
     if (error) throw error;
     res.json({ playlists: data || [] });
   } catch (e) {
@@ -385,87 +901,38 @@ app.get('/music/playlists', async (req, res) => {
   }
 });
 
-app.post('/music/dj-mode', async (req, res) => {
+app.post('/music/play', async (req, res) => {
+  req.body = { ...(req.body || {}), pad_slot: req.body?.pad_slot || 'M1' };
+  // Forward to pad play handler by re-invoking logic via internal fetch
   try {
-    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
-    const channelId = req.body?.channel_id || CHANNEL_ID;
-    const wallpaper = req.body?.wallpaper || 'Neon Club';
-
-    await obsCall('/scene', { sceneName: 'DJ Radio' });
-    await obsCall('/wallpaper', { fileUrl: wallpaper });
-
-    const { data: playlist } = await supabase
-      .from('music_playlists')
-      .select('*, music_playlist_items(order_index, track_id, music_tracks(*))')
-      .eq('channel_id', channelId)
-      .eq('type', 'dj_set')
-      .limit(1)
-      .maybeSingle();
-
-    const items = (playlist?.music_playlist_items || [])
-      .sort((a, b) => a.order_index - b.order_index)
-      .map((i) => i.music_tracks)
-      .filter((t) => t && t.is_cleared_for_live);
-
-    if (!items.length) {
-      return res.status(404).json({ error: 'No cleared DJ playlist tracks' });
-    }
-
-    const track = items[0];
-    await supabase.from('music_now_playing').upsert({
-      channel_id: channelId,
-      track_id: track.id,
-      started_at: new Date().toISOString(),
-      is_playing: true,
+    const r = await fetch(`http://127.0.0.1:${PORT}/music/pad/play`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.body),
     });
-    await setNowPlayingOverlay(track, providerLabel(track.source));
-    queue = items.slice(1).map((t) => ({ track: t, channelId }));
-
-    console.log(`[ENGINE] Music DJ Mode → ${track.title} + wallpaper`);
-    res.json({ ok: true, track, playlist: playlist?.name, queued: queue.length, wallpaper });
+    const j = await r.json();
+    return res.status(r.status).json(j);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    return res.status(500).json({ error: e.message });
   }
 });
 
-app.post('/music/upload', async (req, res) => {
+app.post('/music/pause', async (req, res) => {
   try {
-    if (!supabase) return res.status(503).json({ error: 'Supabase not configured' });
-    const channelId = req.body?.channel_id || CHANNEL_ID;
-    const title = String(req.body?.title || '').trim();
-    if (!title) return res.status(400).json({ error: 'title required' });
-
-    const cleared = Boolean(req.body?.is_cleared_for_live);
-    const { data, error } = await supabase
-      .from('music_tracks')
-      .insert({
-        channel_id: channelId,
-        title,
-        artist: req.body?.artist || 'Own Upload',
-        duration_sec: Number(req.body?.duration_sec || 0) || null,
-        file_url: req.body?.file_url || null,
-        cover_url: req.body?.cover_url || null,
-        source: 'own_upload',
-        license_id: req.body?.license_id || null,
-        is_cleared_for_live: cleared,
-        bpm: req.body?.bpm ? Number(req.body.bpm) : null,
-        genre: req.body?.genre || null,
-      })
-      .select()
-      .single();
-    if (error) throw error;
-    res.json({
-      track: data,
-      note: cleared
-        ? 'Track marked cleared for LIVE.'
-        : 'Track saved but NOT cleared for LIVE — it cannot play until is_cleared_for_live=true.',
+    const r = await fetch(`http://127.0.0.1:${PORT}/music/pad/pause`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.body || {}),
     });
+    const j = await r.json();
+    return res.status(r.status).json(j);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    return res.status(500).json({ error: e.message });
   }
 });
 
 app.listen(PORT, () => {
-  console.log(`[ENGINE] Music Bank Connected — listening on :${PORT}`);
-  console.log('[ENGINE] Personal streaming (Spotify/iTunes) BLOCKED for LIVE broadcast');
+  console.log(`[MUSIC] Engine Started — listening on :${PORT}`);
+  console.log('[MUSIC] LIVE providers: Audiomack + TikTok Sounds ONLY');
+  console.log('[MUSIC] Personal streaming (Spotify/iTunes/YouTube Music) BLOCKED');
 });

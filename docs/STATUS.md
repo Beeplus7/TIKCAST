@@ -1,50 +1,70 @@
 # TIKCAST LIVE — Deploy / Verification Status
 
-Generated during local scaffold (2026-11-16).
+Last verified: **28 Nov 2026** (post ship: mixer · web-obs · music bank SQL · VPS deploy).
 
-## URLs (local)
+## Production (IONOS VPS)
+
+| Item | Value |
+|------|--------|
+| Host | `87.106.103.43` (Ubuntu 24.04) |
+| Path | `/var/www/tikcast` |
+| Process manager | PM2 (`deploy/ecosystem.config.cjs`) |
+| Reverse proxy | nginx + Let's Encrypt |
+
+**Public URLs**
 
 | Surface | URL |
 |---------|-----|
-| Web landing | http://localhost:3005 |
+| Home | https://tikcast.aikova.co.uk/ |
+| Readiness | https://tikcast.aikova.co.uk/readiness |
+| Command Center | https://tikcast.aikova.co.uk/command-center |
+| Web OBS | https://tikcast.aikova.co.uk/web-obs |
+| DJ20 Mixer | https://tikcast.aikova.co.uk/mixer |
+| Live test | https://tikcast.aikova.co.uk/live-test |
+| Engines | `…/engines/{music,shop,obs,gateway}/` |
+
+Deploy from laptop:
+
+```bash
+export SSHPASS='…'   # prefer SSH key; rotate password after first password login
+./scripts/deploy-vps.sh
+```
+
+Also map **tikcast.cloud** → `87.106.103.43` in DNS when ready; nginx `server_name` must include it (same cert or additional vhost).
+
+## Supabase
+
+- **Project:** `soiybpixcgeyfucgnkmh` (production dashboard keys in VPS `apps/dashboard/.env.local` — not in git).
+- **Migrations shipped:** `web_obs`, `safe_music_bank` (+ combined SQL in `docs/`).
+- **Edge functions (repo):** `health-score`, `auto-clip`, `moderation`, `rights-check`, `get-music-token`, `get-livekit-token`.
+
+## Local dev
+
+| Surface | URL |
+|---------|-----|
+| Dashboard | http://localhost:3005 |
 | Command Center | http://localhost:3005/command-center |
-| Login | http://localhost:3005/login |
-| Mobile | `cd apps/mobile && npx expo start` |
+| Mixer | http://localhost:3005/mixer |
 | API Gateway | http://localhost:3010/api/health |
 | OBS Controller | http://localhost:3011/health |
-| Safety Service | http://localhost:3012/health |
+| Music engine | http://localhost:3003 |
 
-## Cloud (blocked until billing cleared)
-
-- **Supabase Project URL:** not created — org `VisaGuide` has overdue invoices; `supabase projects create tikcast-live` failed.
-- **Vercel Deployment URL:** not deployed — `vercel` CLI not installed; run `npm i -g vercel` then `cd apps/dashboard && vercel --prod` after Supabase keys are set.
-
-## Tables (SQL ready in migrations)
-
-`profiles`, `channels`, `playlists`, `playlist_items`, `scenes`, `wallpapers`, `schedules`, `moderation_logs`, `rights_checks`, `clips`, `gifts`, `comments`, `guests`, `engine_logs`
-
-Storage buckets (SQL): `wallpapers`, `videos`, `clips`
-
-Edge functions (code ready): `health-score`, `auto-clip`, `moderation`, `rights-check`
-
-## Service logs (verified)
-
-```
-[ENGINE] OBS Controller listening on :3011
-[ENGINE] OBS offline — retrying   # expected until OBS WebSocket is open
-[ENGINE] API Gateway Ready
-[ENGINE] Scheduler Running
-[ENGINE] Scheduler Running (no Supabase — idle)
-[ENGINE] Safety Service Active
+```bash
+cp .env.example .env
+npm run install:all
+./scripts/start-studio.sh
 ```
 
-Dashboard: `ON AIR` + Health Score `92` + Kill Switch rendered at `/command-center`.
+## Open items (ops)
 
-## Errors + fixes applied
+1. **LiveKit** — set `LIVEKIT_*` + `NEXT_PUBLIC_LIVEKIT_URL` on VPS for Web OBS publish / egress.
+2. **TikTok RTMP** — `TIKTOK_RTMP_URL` + `TIKTOK_STREAM_KEY` in secrets for go-live.
+3. **Music OAuth** — Audiomack / TikTok client IDs on VPS + redirect URIs matching `PUBLIC_BASE_URL`.
+4. **TikTok Live API** — comment/moderation stubs in `integrations/tiktok-live-api/` (post-RTMP).
 
-1. `obs-websocket-js@5.1.6` missing → pinned to `5.0.8`
-2. Port clash with TapReward on `:3001` → TIKCAST uses `3010/3011/3012`, dashboard `3005`
-3. Gateway auth blocked by placeholder service role → local mode when `TIKCAST_LOCAL=1`
-4. TypeScript `supabase` null → optional chain on cleanup
-5. Supabase project create blocked by overdue org invoices — settle billing, then create `tikcast-live`
-6. Whisper not loaded by default (optional heavy dep) — keyword moderation works without it
+## Smoke checklist (production)
+
+- [ ] `/`, `/readiness`, `/command-center`, `/mixer`, `/web-obs` → HTTP 200
+- [ ] `/engines/music/health` (or equivalent) → OK
+- [ ] Mixer → Music Bank connect (no “run safe-music-bank SQL” error)
+- [ ] `/api/livekit/token` POST with auth → token when LiveKit keys set

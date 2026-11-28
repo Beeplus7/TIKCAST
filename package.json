@@ -4,6 +4,7 @@
   "private": true,
   "workspaces": [
     "apps/dashboard",
+    "apps/web-obs",
     "apps/obs-controller",
     "apps/automation-engine",
     "apps/api-gateway",
@@ -20,6 +21,6 @@
     "dev:mobile": "npm start --prefix apps/mobile",
     "dev:safety": "apps/safety-service/.venv/bin/uvicorn main:app --app-dir apps/safety-service --host 0.0.0.0 --port 3012",
     "studio": "bash scripts/start-studio.sh",
-    "install:all": "npm install --prefix apps/dashboard && npm install --prefix apps/obs-controller && npm install --prefix apps/automation-engine && npm install --prefix apps/api-gateway && npm install --prefix apps/shop-engine && npm install --prefix apps/music-engine && npm install --prefix apps/mobile"
+    "install:all": "npm install --prefix apps/dashboard && npm install --prefix apps/web-obs && npm install --prefix apps/obs-controller && npm install --prefix apps/automation-engine && npm install --prefix apps/api-gateway && npm install --prefix apps/shop-engine && npm install --prefix apps/music-engine && npm install --prefix apps/mobile"
   }
 }

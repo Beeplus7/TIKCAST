@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Camera,
   Clapperboard,
@@ -26,7 +27,7 @@ import {
 import { HealthScoreDial } from "./HealthScoreDial";
 import { TerminalLog } from "./TerminalLog";
 import { ShopPanel } from "./ShopPanel";
-import { MusicBank } from "./MusicBank";
+import { FloatingSoundMixer } from "./FloatingSoundMixer";
 import {
   WALLPAPERS,
   SCENES,
@@ -40,6 +41,10 @@ import {
   type Wallpaper,
 } from "@/lib/studio";
 import { CHANNEL_ID, GATEWAY_API, isSupabaseConfigured, supabase } from "@/lib/supabase";
+import { CanvasCompositor } from "@/lib/web-obs/compositor";
+import { AudioMixer } from "@/lib/web-obs/audio-mixer";
+import { startWebStudio, WebObsPublisher } from "@/lib/web-obs/publisher";
+import { SCENE_LABEL_TO_ID, type StudioMode } from "@/lib/web-obs/types";
 
 const SCENE_ICONS: Record<string, typeof Camera> = {
   "Full Cam": Camera,
@@ -54,7 +59,7 @@ const SCENE_ICONS: Record<string, typeof Camera> = {
 };
 
 export function CommandCenter() {
-  const [onAir, setOnAir] = useState(true);
+  const [onAir, setOnAir] = useState(false);
   const [killed, setKilled] = useState(false);
   const [scene, setScene] = useState("Split Screen");
   const [wallpaper, setWallpaper] = useState<Wallpaper>(WALLPAPERS[0]);
@@ -70,6 +75,7 @@ export function CommandCenter() {
   const [health, setHealth] = useState(92);
   const [logs, setLogs] = useState<string[]>([
     `[ENGINE] Supabase ${isSupabaseConfigured ? "Connected — probing live stack…" : "Local mode — configure .env"}`,
+    "[WEB OBS] Canvas compositor ready — mode WEB STUDIO",
   ]);
   const [stack, setStack] = useState<Record<string, string>>({
     obs: "…",
@@ -79,18 +85,31 @@ export function CommandCenter() {
     rtmp: "…",
   });
   const [viewers, setViewers] = useState(12847);
-  const [liveSeconds, setLiveSeconds] = useState(42 * 60 + 18);
+  const [liveSeconds, setLiveSeconds] = useState(0);
   const [toast, setToast] = useState("");
   const [modFeed, setModFeed] = useState<
     { id: string; keyword: string; action: string; at: string }[]
   >([]);
   const [testWord, setTestWord] = useState("");
+  const [studioMode, setStudioMode] = useState<StudioMode>("web");
+  const [webCamOn, setWebCamOn] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const compositorRef = useRef<CanvasCompositor | null>(null);
+  const mixerRef = useRef<AudioMixer | null>(null);
+  const publisherRef = useRef<WebObsPublisher | null>(null);
+  const camRef = useRef<MediaStream | null>(null);
 
   const showToast = (m: string) => {
     setToast(m);
     setTimeout(() => setToast(""), 2600);
   };
   const pushLog = (m: string) => setLogs((p) => [...p.slice(-40), m]);
+
+  const isWebPath = () => {
+    if (studioMode === "web") return true;
+    if (studioMode === "desktop") return false;
+    return stack.obs !== "UP"; // auto
+  };
 
   useEffect(() => {
     if (!onAir || !isPlaying) return;
@@ -101,6 +120,50 @@ export function CommandCenter() {
     }, 1000);
     return () => clearInterval(t);
   }, [onAir, isPlaying]);
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const c = new CanvasCompositor(el);
+    c.applyLayout(SCENE_LABEL_TO_ID[scene] || "split");
+    c.setWallpaper({ id: wallpaper.id, name: wallpaper.name, css: wallpaper.bg });
+    c.start();
+    compositorRef.current = c;
+    return () => {
+      c.stop();
+      compositorRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (studioMode === "auto" && stack.obs !== "UP" && stack.obs !== "…" && !webCamOn) {
+      void startWebCamera();
+      pushLog("[AUTO] Desktop OBS not connected — starting Web OBS camera");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studioMode, stack.obs]);
+
+  const startWebCamera = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user" },
+        audio: true,
+      });
+      camRef.current?.getTracks().forEach((t) => t.stop());
+      camRef.current = stream;
+      if (!mixerRef.current) mixerRef.current = new AudioMixer();
+      await mixerRef.current.resume();
+      mixerRef.current.attachMic(stream);
+      compositorRef.current?.setCamera(stream);
+      setWebCamOn(true);
+      pushLog("[WEB OBS] Camera Connected");
+      showToast("Web camera on");
+    } catch (e) {
+      pushLog(`[WEB OBS] Camera error: ${e}`);
+      showToast("Camera permission needed");
+    }
+  };
 
   useEffect(() => {
     const shopApi = process.env.NEXT_PUBLIC_SHOP_ENGINE_URL || "http://localhost:3002";
@@ -188,17 +251,28 @@ export function CommandCenter() {
   }, []);
 
   const switchScene = async (name: string) => {
+    const t0 = performance.now();
     setScene(name);
-    pushLog(`[ENGINE] Scene Switched to ${name}`);
+    const id = SCENE_LABEL_TO_ID[name] || "full";
+    compositorRef.current?.applyLayout(id);
+    if (name === "DJ Radio") {
+      compositorRef.current?.setOverlay({ nowPlaying: "Neon Nights — Sunset Drive" });
+    }
+    pushLog(`[ENGINE] Scene Switched to ${name} (${Math.round(performance.now() - t0)}ms)`);
     showToast(`Scene → ${name}`);
-    await callObs("/scene", { sceneName: name });
+    if (!isWebPath()) {
+      await callObs("/scene", { sceneName: name });
+    }
   };
 
   const switchWallpaper = async (w: Wallpaper) => {
     setWallpaper(w);
+    compositorRef.current?.setWallpaper({ id: w.id, name: w.name, css: w.bg });
     pushLog(`[ENGINE] Wallpaper → ${w.name}`);
     showToast(`Wallpaper → ${w.name}`);
-    await callObs("/wallpaper", { fileUrl: w.name, wallpaperName: w.name });
+    if (!isWebPath()) {
+      await callObs("/wallpaper", { fileUrl: w.name, wallpaperName: w.name });
+    }
   };
 
   const handleKill = async () => {
@@ -228,21 +302,56 @@ export function CommandCenter() {
       setIsPlaying(true);
       pushLog("[ENGINE] Broadcast restarted");
       showToast("Broadcast restarted");
-      await callObs("/stream/start", {});
+      if (!isWebPath()) await callObs("/stream/start", {});
       return;
     }
     if (onAir) {
       setOnAir(false);
       setIsPlaying(false);
-      showToast("Broadcast paused");
-      await callObs("/stream/stop", {});
-    } else {
-      setOnAir(true);
-      setIsPlaying(true);
-      pushLog("[ENGINE] Broadcast resumed");
-      showToast("Back ON AIR");
-      await callObs("/stream/start", {});
+      compositorRef.current?.setOverlay({ live: false });
+      await publisherRef.current?.disconnect((m) => pushLog(`[WEB OBS] ${m}`));
+      publisherRef.current = null;
+      showToast("Broadcast stopped");
+      if (!isWebPath()) await callObs("/stream/stop", {});
+      return;
     }
+
+    if (isWebPath()) {
+      if (!webCamOn) await startWebCamera();
+      try {
+        compositorRef.current?.setOverlay({ live: true, viewers });
+        const canvasStream = compositorRef.current?.captureStream(30);
+        if (!canvasStream) throw new Error("No canvas stream");
+        pushLog("[WEB OBS] GO LIVE — LiveKit connect…");
+        const { publisher, creds } = await startWebStudio({
+          channelId: CHANNEL_ID,
+          canvasStream,
+          audioStream: mixerRef.current?.stream || null,
+          onLog: (m) => pushLog(`[WEB OBS] ${m}`),
+        });
+        publisherRef.current = publisher;
+        setOnAir(true);
+        setIsPlaying(true);
+        setLiveSeconds(0);
+        showToast("ON AIR — Web OBS");
+        pushLog(`[WEB OBS] ● ON AIR room ${creds.room}`);
+      } catch (e) {
+        compositorRef.current?.setOverlay({ live: false });
+        pushLog(`[WEB OBS] GO LIVE failed: ${e}`);
+        showToast("LiveKit not configured — preview only");
+        // Still mark preview ON AIR for studio UX when keys missing
+        setOnAir(true);
+        setIsPlaying(true);
+        setLiveSeconds(0);
+      }
+      return;
+    }
+
+    setOnAir(true);
+    setIsPlaying(true);
+    pushLog("[ENGINE] Broadcast resumed (Desktop OBS)");
+    showToast("Back ON AIR");
+    await callObs("/stream/start", {});
   };
 
   const playItem = (idx: number) => {
@@ -357,8 +466,45 @@ export function CommandCenter() {
             <p className="text-[11px] text-[var(--muted)]">CHANNEL</p>
             <p className="font-bold text-sm">TikCast Studio • Daily Live</p>
           </div>
+          <div className="order-3 flex w-full items-center rounded-full border border-white/10 bg-black/40 p-1 text-[10px] font-bold sm:order-none sm:w-auto sm:text-[11px]">
+            {(
+              [
+                ["web", "WEB STUDIO"],
+                ["desktop", "DESKTOP OBS"],
+                ["auto", "AUTO"],
+              ] as [StudioMode, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setStudioMode(id);
+                  pushLog(`[MODE] → ${label}`);
+                  showToast(`Mode → ${label}`);
+                }}
+                className={`rounded-full px-2.5 py-1.5 whitespace-nowrap ${
+                  studioMode === id ? "bg-white text-black" : "text-white/60 hover:text-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
             <HealthScoreDial score={health} />
+            <Link
+              href="/web-obs"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#00e5ff]/35 bg-[#00e5ff]/10 px-3 py-3 text-[12px] font-bold text-[#00e5ff]"
+            >
+              Web OBS
+            </Link>
+            <button
+              type="button"
+              onClick={() => void startWebCamera()}
+              className="hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-3 text-[12px] font-bold"
+            >
+              <Camera size={14} /> {webCamOn ? "Cam On" : "Start Cam"}
+            </button>
             <button
               onClick={handleKill}
               className="flex-1 sm:flex-none bg-[var(--red)] hover:bg-[#d61a2c] text-white font-bold text-[13px] px-4 py-3 rounded-xl flex items-center justify-center gap-2"
@@ -366,7 +512,7 @@ export function CommandCenter() {
               <Power size={16} /> KILL SWITCH
             </button>
             <button
-              onClick={handleStartStop}
+              onClick={() => void handleStartStop()}
               className={`flex-1 sm:flex-none font-bold text-[13px] px-4 py-3 rounded-xl flex items-center justify-center gap-2 border ${
                 onAir ? "bg-white text-black" : "bg-[var(--cyan)] text-black"
               }`}
@@ -389,6 +535,7 @@ export function CommandCenter() {
           {stackChip("MUSIC", stack.music)}
           {stackChip("SAFETY", stack.safety)}
           {stackChip("RTMP", stack.rtmp)}
+          {stackChip("MODE", isWebPath() ? "WEB" : "DESKTOP")}
           <span className="whitespace-nowrap text-[11px] mono px-2.5 py-1 rounded-full bg-white/5 border border-white/10 flex items-center gap-1.5">
             <Eye size={12} className="text-cyan-300" /> {viewers.toLocaleString()} watching
           </span>
@@ -441,7 +588,13 @@ export function CommandCenter() {
                 className="relative h-[210px] sm:h-[240px] rounded-[18px] overflow-hidden border border-white/20"
                 style={{ background: wallpaper.bg }}
               >
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
+                <canvas
+                  ref={canvasRef}
+                  width={1080}
+                  height={1920}
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-black/10" />
                 <div className="scanline bg-cyan-300/70" />
                 {scene === "BRB" ? (
                   <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
@@ -745,7 +898,24 @@ export function CommandCenter() {
             <ShopPanel
               onLog={(msg) => setLogs((l) => [msg, ...l].slice(0, 80))}
             />
-            <MusicBank
+            <div className="rounded-[20px] border border-[#a06bff]/40 bg-[#140b2a]/80 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold tracking-wider text-[#cdb2ff]">DJ20 FLOATING MIXER</h3>
+                  <p className="mt-1 text-[11px] text-white/55">
+                    Main sound card — pads, knobs, Audiomack + TikTok Sounds Music Bank
+                  </p>
+                </div>
+                <Link
+                  href="/mixer"
+                  className="rounded-lg bg-[#00e5ff] px-4 py-2.5 text-xs font-black text-black"
+                >
+                  OPEN MIXER →
+                </Link>
+              </div>
+            </div>
+            <FloatingSoundMixer
+              variant="floater"
               onLog={(msg) => setLogs((l) => [msg, ...l].slice(0, 80))}
             />
             <TerminalLog logs={logs} />

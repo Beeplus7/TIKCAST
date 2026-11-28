@@ -27,5 +27,5 @@ if [[ -f /tmp/tikcast.dashboard.env.local ]]; then
     /tmp/tikcast.dashboard.env.local "$USER@$HOST:$REMOTE/apps/dashboard/.env.local" || true
 fi
 
-ssh "${RSYNC_SSH[@]}" "$USER@$HOST" "cd $REMOTE/apps/dashboard && npm install && npm run build && cd $REMOTE && pm2 restart ecosystem.config.cjs || pm2 start ecosystem.config.cjs && pm2 save"
-echo "Deployed → https://tikcast.aikova.co.uk"
+ssh "${RSYNC_SSH[@]}" "$USER@$HOST" "cd $REMOTE/apps/dashboard && npm install && npm run build && cd $REMOTE && pm2 restart deploy/ecosystem.config.cjs || pm2 start deploy/ecosystem.config.cjs && pm2 save"
+echo "Deployed → https://tikcast.aikova.co.uk (VPS $HOST · tikcast.cloud when DNS points here)"

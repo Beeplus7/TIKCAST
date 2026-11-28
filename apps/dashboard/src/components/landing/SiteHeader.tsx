@@ -14,6 +14,9 @@ const LINKS = [
   { href: "/why-bans", label: "Why Bans" },
   { href: "/about", label: "About" },
   { href: "/readiness", label: "Readiness" },
+  { href: "/live-test", label: "Live Test" },
+  { href: "/web-obs", label: "Web OBS" },
+  { href: "/mixer", label: "Mixer" },
   { href: "/command-center", label: "Studio" },
 ];
 

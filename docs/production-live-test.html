@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TIKCAST LIVE — Production Live Test Guide</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root { --bg:#050507; --surface:#0c0d12; --text:#f6f6f8; --muted:#a7aab8; --cyan:#22e6ff; --green:#2eff8f; --amber:#ffc247; --red:#ff2a4d; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:"Space Grotesk",system-ui,sans-serif; }
+    .wrap { max-width:900px; margin:0 auto; padding:40px 20px 80px; }
+    .badge { display:inline-block; padding:6px 12px; border-radius:999px; font-size:11px; font-weight:700; color:#050507; background:linear-gradient(102deg,#22e6ff,#2eff8f,#ffc247,#ff2a4d,#a678ff); }
+    h1 { font-family:"Archivo Black",sans-serif; font-size:clamp(2rem,5vw,3.2rem); line-height:.95; letter-spacing:-.02em; margin:18px 0 12px; }
+    .lead { color:rgba(255,255,255,.65); max-width:640px; line-height:1.55; }
+    .links a { display:inline-block; margin:8px 8px 0 0; padding:8px 14px; border-radius:999px; font-size:12px; font-weight:700; text-decoration:none; color:#050507; background:linear-gradient(102deg,#22e6ff,#2eff8f,#ffc247,#ff2a4d); }
+    .links a.ghost { color:#fff; background:transparent; border:1px solid rgba(255,255,255,.15); }
+    .step { border:1px solid rgba(255,255,255,.1); background:var(--surface); border-radius:24px; padding:22px; margin-top:14px; }
+    .step.need { border-color:rgba(255,194,71,.35); background:rgba(255,194,71,.06); }
+    .n { width:36px; height:36px; border-radius:12px; display:grid; place-items:center; font-weight:800; color:#050507; background:linear-gradient(102deg,#22e6ff,#2eff8f,#ffc247,#ff2a4d); float:left; margin-right:14px; }
+    h2 { margin:0 0 6px; font-size:18px; }
+    .why { color:rgba(255,255,255,.55); font-size:13px; margin:0 0 12px; }
+    ol { margin:0; padding-left:20px; color:rgba(255,255,255,.82); font-size:13px; line-height:1.5; }
+    .pass { margin-top:14px; padding:10px 12px; border-radius:16px; border:1px solid rgba(255,255,255,.1); background:rgba(0,0,0,.3); font-size:12px; clear:both; }
+    .pass strong { color:var(--green); }
+    .tag { font-size:10px; font-weight:700; color:var(--amber); border:1px solid rgba(255,194,71,.4); background:rgba(255,194,71,.15); border-radius:999px; padding:3px 8px; margin-left:8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <span class="badge">WEB ARTIFACT · STEP GUIDE</span>
+    <h1>TIKCAST <span style="color:var(--cyan)">LIVE</span><br/><span style="color:rgba(255,255,255,.9)">production live test</span></h1>
+    <p class="lead">Step-by-step from public HTTPS → Supabase studio → real OBS → TikTok RTMP. Orange steps need your credentials or local OBS.</p>
+    <div class="links">
+      <a href="https://tikcast.aikova.co.uk/live-test">Open on site</a>
+      <a class="ghost" href="https://tikcast.aikova.co.uk/readiness">/readiness</a>
+      <a class="ghost" href="https://tikcast.aikova.co.uk/command-center">Studio</a>
+    </div>
+
+    <div class="step"><div class="n">1</div><h2>Confirm production is up</h2><p class="why">Public site + engines must respond over HTTPS.</p><ol><li>Open https://tikcast.aikova.co.uk</li><li>Open /readiness — TEST PRODUCTION LIVE scores</li><li>Open /command-center — stack chips visible</li></ol><div class="pass"><strong>Pass check ·</strong> Home, readiness, command-center all 200.</div></div>
+
+    <div class="step"><div class="n">2</div><h2>Verify Supabase schema</h2><p class="why">22 tables must be live for shop/music.</p><ol><li>Readiness Supabase = APPLIED</li><li>SHOP / MUSIC chips show counts</li><li>Optional: check seeded rows in Table Editor</li></ol><div class="pass"><strong>Pass check ·</strong> 3 shop SKUs · 2 cleared tracks · no NO SCHEMA.</div></div>
+
+    <div class="step"><div class="n">3</div><h2>Studio shop live test</h2><p class="why">Browser → nginx → shop-engine → Supabase.</p><ol><li>Confirm Cap / Hoodie / Mic Pack</li><li>Show Now on Cap</li><li>Toggle Auto 60s, then Hide</li></ol><div class="pass"><strong>Pass check ·</strong> Show Now succeeds; queue shows is_showing.</div></div>
+
+    <div class="step"><div class="n">4</div><h2>Studio music bank live test</h2><p class="why">Cleared catalog + personal stream block.</p><ol><li>Play Neon After Hours</li><li>Click Spotify (blocked) — must refuse</li><li>Optional DJ Mode, then Pause</li></ol><div class="pass"><strong>Pass check ·</strong> Cleared plays · Spotify/iTunes blocked.</div></div>
+
+    <div class="step need"><div class="n">5</div><h2>Enable real OBS WebSocket <span class="tag">NEEDS YOU</span></h2><p class="why">OBS runs on your Mac; VPS cannot see :4455 alone.</p><ol><li>OBS → Tools → WebSocket Server Settings → Enable → :4455 + password</li><li>Set OBS_WEBSOCKET_PASSWORD in local .env</li><li>Restart npm run dev:obs / studio</li><li>http://127.0.0.1:3011/health → obsConnected:true</li></ol><div class="pass"><strong>Pass check ·</strong> obsConnected:true.</div></div>
+
+    <div class="step need"><div class="n">6</div><h2>Scene + kill-switch smoke <span class="tag">NEEDS YOU</span></h2><p class="why">Studio must drive real OBS scenes.</p><ol><li>Match OBS scene names (Full Cam, BRB, …)</li><li>Switch scenes from Command Center</li><li>KILL SWITCH → BRB · then GO LIVE</li></ol><div class="pass"><strong>Pass check ·</strong> OBS follows clicks; kill recoverable.</div></div>
+
+    <div class="step need"><div class="n">7</div><h2>Paste TikTok RTMP credentials <span class="tag">NEEDS YOU</span></h2><p class="why">.env still has rtmp://... placeholder.</p><ol><li>Copy TikTok Server URL + Stream Key</li><li>Set TIKTOK_RTMP_URL + TIKTOK_STREAM_KEY on Mac and VPS .env</li><li>OBS Stream settings OR pm2 restart tikcast-obs</li></ol><div class="pass"><strong>Pass check ·</strong> stream/config → rtmpConfigured:true.</div></div>
+
+    <div class="step need"><div class="n">8</div><h2>End-to-end on-air smoke <span class="tag">NEEDS YOU</span></h2><p class="why">Full production live test.</p><ol><li>Playlist + shop Show Now + music Play</li><li>Start stream to TikTok</li><li>Confirm preview · KILL SWITCH once · recover</li></ol><div class="pass"><strong>Pass check ·</strong> TikTok gets picture · chips green · kill recoverable.</div></div>
+
+    <div class="step"><div class="n">9</div><h2>Optional: tighten RLS</h2><p class="why">RLS is on at ~88%; policies still any-authenticated.</p><ol><li>Owner-scope channel writes before inviting creators</li><li>Keep service role for engines</li></ol><div class="pass"><strong>Pass check ·</strong> Readiness sb-rls can hit 100% after owner migration.</div></div>
+  </div>
+</body>
+</html>

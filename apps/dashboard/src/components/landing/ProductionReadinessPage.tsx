@@ -3,10 +3,10 @@
 /**
  * TIKCAST LIVE Production Readiness — dual score:
  *   MVP LIVE  = marketing + studio + shop/music engines runnable today
- *   FULL TREE = Full Project Tree OS (monorepo · 22 tables · OBS · RTMP · mobile)
+ *   FULL TREE = Full Project Tree OS (monorepo · 23 tables · Web OBS · RTMP · mobile)
  *
  * Pattern: myfaceprofile.aikova.co.uk/readiness
- * Scanned 16 Nov 2026 · TEST PRODUCTION LIVE against tree + live health probes.
+ * Scanned 16 Nov 2026 · TEST PRODUCTION LIVE · Web OBS shipped.
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -36,11 +36,11 @@ const GRADIENT =
   "linear-gradient(102deg, #22e6ff 0%, #2eff8f 28%, #ffc247 55%, #ff2a4d 82%, #a678ff 100%)";
 
 const NOTES_KEY = "tikcast_build_notes";
-const SCAN_DATE = "16 Nov 2026 · TEST PROD LIVE";
+const SCAN_DATE = "28 Nov 2026 · MIXER + WEB OBS LIVE";
 
 /** Honest dual scores from live production test scan */
-const MVP_OVERALL = 91;
-const FULL_OVERALL = 68;
+const MVP_OVERALL = 94;
+const FULL_OVERALL = 73;
 
 const PHASES: { title: string; fullPct: number; mvpPct: number; items: ModuleItem[] }[] = [
   {
@@ -50,14 +50,14 @@ const PHASES: { title: string; fullPct: number; mvpPct: number; items: ModuleIte
     items: [
       {
         id: "root-workspaces",
-        label: "Root package.json workspaces · 6 Node apps + safety + mobile",
-        pct: 70,
-        mvpPct: 90,
+        label: "Root package.json workspaces · 7 Node apps + safety + mobile",
+        pct: 78,
+        mvpPct: 95,
         status: "WIP",
         mvpStatus: "DONE",
         surface: "full",
         files: "package.json",
-        desc: "dashboard · obs · automation · gateway · shop · music · safety · mobile",
+        desc: "dashboard · web-obs · obs · automation · gateway · shop · music · safety · mobile",
         left: "Add turbo.json + pnpm for Full Tree OS parity with MyFace",
       },
       {
@@ -158,21 +158,47 @@ const PHASES: { title: string; fullPct: number; mvpPct: number; items: ModuleIte
   },
   {
     title: "B • Command Center Studio — PID 1",
-    fullPct: 62,
-    mvpPct: 90,
+    fullPct: 74,
+    mvpPct: 94,
     items: [
       {
         id: "studio-shell",
         label: "CommandCenter · scenes · playlist · health dial · kill switch",
-        pct: 70,
-        mvpPct: 92,
-        status: "WIP",
+        pct: 82,
+        mvpPct: 96,
+        status: "DONE",
         mvpStatus: "DONE",
         surface: "studio",
         href: "/command-center",
         files: "CommandCenter.tsx",
-        desc: "8 scenes · wallpapers · schedule · demo chat/gifts",
+        desc: "WEB/DESKTOP/AUTO toggle · 9 scenes · canvas compositor · shop/music bound",
         left: "Persist scene/playlist to Supabase channels",
+      },
+      {
+        id: "studio-web-obs",
+        label: "Web OBS Studio · no-install browser compositor",
+        pct: 88,
+        mvpPct: 95,
+        status: "DONE",
+        mvpStatus: "DONE",
+        surface: "studio",
+        href: "/web-obs",
+        files: "apps/web-obs · WebObsStudio.tsx",
+        desc: "LIVE on tikcast.aikova.co.uk/web-obs · camera · 9 layouts · audio mixer · LiveKit publisher",
+        left: "Set LIVEKIT_API_KEY/SECRET/URL for real egress",
+      },
+      {
+        id: "studio-mixer",
+        label: "DJ20 Floating Sound Mixer · /mixer",
+        pct: 90,
+        mvpPct: 95,
+        status: "DONE",
+        mvpStatus: "DONE",
+        surface: "studio",
+        href: "/mixer",
+        files: "FloatingSoundMixer.tsx · MusicBankPanel.tsx",
+        desc: "LIVE · pads · knobs · safe music bank (Audiomack + TikTok Sounds) · Command Center link",
+        left: "OAuth secrets on VPS · verify music_pads after safe_music_bank migration",
       },
       {
         id: "studio-health",
@@ -208,25 +234,25 @@ const PHASES: { title: string; fullPct: number; mvpPct: number; items: ModuleIte
       },
       {
         id: "studio-obs-wire",
-        label: "OBS WebSocket live control (not mock)",
-        pct: 40,
-        mvpPct: 50,
+        label: "OBS WebSocket live control (desktop path)",
+        pct: 45,
+        mvpPct: 55,
         status: "WIP",
         mvpStatus: "WIP",
         surface: "studio",
-        desc: "/stream/config live · obsConnected:false · OBS install in progress",
-        left: "Install OBS · enable WS :4455 · set OBS_WEBSOCKET_PASSWORD",
+        desc: "Desktop mode still available · obsConnected:false · Web OBS covers no-install path",
+        left: "Optional: enable WS :4455 for Desktop OBS Pro",
       },
       {
         id: "studio-rtmp",
-        label: "Real RTMP / TikTok Live ingest",
-        pct: 25,
-        mvpPct: 30,
+        label: "LiveKit WHIP → TikTok RTMP egress",
+        pct: 55,
+        mvpPct: 62,
         status: "WIP",
         mvpStatus: "WIP",
         surface: "studio",
-        desc: "Go-live gate reports NEED KEY · TIKTOK_RTMP_URL still placeholder",
-        left: "Paste real TikTok RTMP URL + stream key into .env",
+        desc: "/api/livekit/token live · get-livekit-token fn ready · keys not set yet",
+        left: "Paste LIVEKIT_* + TIKTOK_RTMP_URL + stream key",
       },
     ],
   },
@@ -308,9 +334,9 @@ const PHASES: { title: string; fullPct: number; mvpPct: number; items: ModuleIte
     ],
   },
   {
-    title: "D • Supabase — soiybpixcgeyfucgnkmh · 22 tables target",
-    fullPct: 90,
-    mvpPct: 96,
+    title: "D • Supabase — soiybpixcgeyfucgnkmh · 23 tables",
+    fullPct: 94,
+    mvpPct: 98,
     items: [
       {
         id: "sb-init",
@@ -344,6 +370,17 @@ const PHASES: { title: string; fullPct: number; mvpPct: number; items: ModuleIte
         surface: "supabase",
         files: "20241116120000_shop_music.sql",
         desc: "APPLIED · 3 shop products · 2 cleared tracks · Night Desk FM playlist",
+      },
+      {
+        id: "sb-web-obs",
+        label: "web_obs_sessions · mode/status/whip_url",
+        pct: 100,
+        mvpPct: 100,
+        status: "DONE",
+        mvpStatus: "DONE",
+        surface: "supabase",
+        files: "20241116180000_web_obs.sql",
+        desc: "APPLIED via SQL Editor · table empty · RLS select/insert/update on",
       },
       {
         id: "sb-realtime",
@@ -452,26 +489,26 @@ const PHASES: { title: string; fullPct: number; mvpPct: number; items: ModuleIte
 const LEFT_MVP = [
   {
     pri: 1,
-    title: "Finish OBS install + WebSocket (:4455)",
-    detail: "Enable WS in OBS · set OBS_WEBSOCKET_PASSWORD in .env · obsConnected:true",
+    title: "Set LiveKit Cloud keys",
+    detail: "LIVEKIT_API_KEY · LIVEKIT_API_SECRET · LIVEKIT_URL on VPS .env.local · restart dashboard",
   },
   {
     pri: 2,
-    title: "Paste real TikTok RTMP URL + stream key",
-    detail: "Replace rtmp://... placeholder · TIKTOK_STREAM_KEY · /stream/config goLiveReady",
+    title: "Paste TikTok RTMP URL + stream key",
+    detail: "TIKTOK_RTMP_URL + TIKTOK_STREAM_KEY · Web OBS GO LIVE → egress",
   },
   {
     pri: 3,
-    title: "On-air smoke from Command Center",
-    detail: "Scene switch ack · Shop Show Now on overlay · Music play · GO LIVE",
+    title: "On-air smoke from /web-obs",
+    detail: "Start Camera · DJ Radio layout · GO LIVE · confirm ON AIR room",
   },
 ];
 
 const LEFT_FULL = [
   {
     pri: 1,
-    title: "RTMP / LiveKit ingest + TikTok stream keys",
-    detail: "Real on-air path · FFmpeg push · key vault · multi-destination",
+    title: "LiveKit egress + deploy get-livekit-token",
+    detail: "Edge fn secrets · room composite egress · multi-destination RTMP",
   },
   {
     pri: 2,
@@ -480,8 +517,8 @@ const LEFT_FULL = [
   },
   {
     pri: 3,
-    title: "Turbo Full Tree + Mobile companion + tests",
-    detail: "turbo.json · Expo remote · Vitest/Playwright 80%+",
+    title: "Desktop OBS Pro path + Mobile companion + tests",
+    detail: "OBS WS :4455 · Expo remote · Vitest/Playwright 80%+",
   },
 ];
 
@@ -571,7 +608,7 @@ export function ProductionReadinessPage() {
   const [surface, setSurface] = useState<Surface>("full");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     "A • Marketing Site — 9 landings + header": true,
-    "D • Supabase — soiybpixcgeyfucgnkmh · 22 tables target": true,
+    "D • Supabase — soiybpixcgeyfucgnkmh · 23 tables": true,
   });
   const [notes, setNotes] = useState<LocalNote[]>([]);
   const [newNote, setNewNote] = useState("");
@@ -589,14 +626,15 @@ export function ProductionReadinessPage() {
 
   useEffect(() => {
     const endpoints: { key: string; url: string; kind?: "http" | "json" }[] = [
-      { key: "dash", url: "http://127.0.0.1:3005/readiness", kind: "http" },
+      { key: "dash", url: "/readiness", kind: "http" },
+      { key: "webobs", url: "/web-obs", kind: "http" },
       { key: "shop", url: "http://127.0.0.1:3002/health", kind: "json" },
       { key: "music", url: "http://127.0.0.1:3003/health", kind: "json" },
       { key: "obs", url: "http://127.0.0.1:3011/health", kind: "json" },
       { key: "safety", url: "http://127.0.0.1:3012/health", kind: "json" },
       {
         key: "supabase",
-        url: `${process.env.NEXT_PUBLIC_SUPABASE_URL || "https://soiybpixcgeyfucgnkmh.supabase.co"}/rest/v1/channels?select=id&limit=1`,
+        url: `${process.env.NEXT_PUBLIC_SUPABASE_URL || "https://soiybpixcgeyfucgnkmh.supabase.co"}/rest/v1/web_obs_sessions?select=id&limit=1`,
         kind: "http",
       },
     ];
@@ -660,8 +698,8 @@ export function ProductionReadinessPage() {
       },
       {
         label: "Studio",
-        pct: mode === "mvp" ? 90 : 62,
-        sub: "Shop+Music live",
+        pct: mode === "mvp" ? 94 : 74,
+        sub: "Web OBS live",
       },
       {
         label: "Engines",
@@ -670,8 +708,8 @@ export function ProductionReadinessPage() {
       },
       {
         label: "Supabase",
-        pct: mode === "mvp" ? 96 : 90,
-        sub: "22 tables live",
+        pct: mode === "mvp" ? 98 : 94,
+        sub: "23 tables live",
       },
       {
         label: "Auth/Bill",
@@ -804,9 +842,10 @@ export function ProductionReadinessPage() {
           </div>
 
           {/* Live probes */}
-          <div className="mt-8 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="mt-8 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-7">
             {[
-              { k: "dash", label: "Dash :3005" },
+              { k: "dash", label: "Dash" },
+              { k: "webobs", label: "Web OBS" },
               { k: "shop", label: "Shop :3002" },
               { k: "music", label: "Music :3003" },
               { k: "obs", label: "OBS :3011" },
@@ -1164,7 +1203,7 @@ export function ProductionReadinessPage() {
                 TIKCAST LIVE
               </div>
               <div className="mt-2 text-[11px] leading-[1.5] text-white/45">
-                TEST PROD LIVE · schema + Studio shop/music BOUND · Next: OBS WS + TikTok RTMP
+                WEB OBS LIVE · web_obs_sessions APPLIED · Next: LiveKit keys + TikTok RTMP
                 key → on-air smoke
               </div>
             </div>

@@ -34,9 +34,9 @@ OBS remains on the host; set `OBS_WEBSOCKET_URL=ws://host.docker.internal:4455`.
 - Monitor `engine_logs` and safety WS `/alerts`.
 
 
-## Production VPS (tikcast.aikova.co.uk)
+## Production VPS (tikcast.aikova.co.uk · tikcast.cloud)
 
-Host: `87.106.103.43` · path `/var/www/tikcast` · PM2 + nginx + Let's Encrypt.
+Host: `87.106.103.43` · path `/var/www/tikcast` · PM2 + nginx + Let's Encrypt. Point **tikcast.cloud** A record to the same IP when cutting over branding.
 
 ```bash
 # from laptop (requires SSHPASS or key)

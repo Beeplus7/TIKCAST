@@ -1,4 +1,4 @@
-project_id = "tikcast-live"
+project_id = "soiybpixcgeyfucgnkmh"
 
 [api]
 enabled = true
@@ -28,4 +28,7 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.rights-check]
+verify_jwt = false
+
+[functions.get-livekit-token]
 verify_jwt = false
