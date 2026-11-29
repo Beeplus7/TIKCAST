@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getStreamDestination, isRtmpReady } from "@/lib/stream-destination-server";
 
 const DEFAULT_CHANNEL = "00000000-0000-4000-8000-000000000001";
 
@@ -67,9 +68,10 @@ export async function POST(req: NextRequest) {
     const whip_url = `${host}/whip/${token}`;
 
     let egress_id: string | null = null;
-    const rtmpUrl = process.env.TIKTOK_RTMP_URL || "";
-    const streamKey = process.env.TIKTOK_STREAM_KEY || "";
-    if (start_egress && rtmpUrl && streamKey && !rtmpUrl.includes("...")) {
+    const dest = await getStreamDestination(channel_id);
+    const rtmpUrl = dest.rtmp_url || "";
+    const streamKey = dest.stream_key || "";
+    if (start_egress && isRtmpReady(rtmpUrl, streamKey)) {
       try {
         const egress = new EgressClient(livekitUrl, apiKey, apiSecret);
         const info = await egress.startRoomCompositeEgress(

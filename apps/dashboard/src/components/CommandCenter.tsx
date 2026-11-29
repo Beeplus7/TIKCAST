@@ -23,6 +23,7 @@ import {
   Flag,
   AudioLines,
   Timer,
+  Settings,
 } from "lucide-react";
 import { HealthScoreDial } from "./HealthScoreDial";
 import { TerminalLog } from "./TerminalLog";
@@ -43,6 +44,8 @@ import {
 } from "@/lib/studio";
 import { CHANNEL_ID, GATEWAY_API, isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { musicApiBase } from "@/lib/music-api";
+import { obsApiBase } from "@/lib/obs-api";
+import { StudioStreamSettings } from "./StudioStreamSettings";
 import { CanvasCompositor } from "@/lib/web-obs/compositor";
 import { AudioMixer } from "@/lib/web-obs/audio-mixer";
 import { startWebStudio, WebObsPublisher } from "@/lib/web-obs/publisher";
@@ -93,6 +96,7 @@ export function CommandCenter() {
     { id: string; keyword: string; action: string; at: string }[]
   >([]);
   const [testWord, setTestWord] = useState("");
+  const [streamSettingsOpen, setStreamSettingsOpen] = useState(false);
   const [studioMode, setStudioMode] = useState<StudioMode>("web");
   const [webCamOn, setWebCamOn] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -197,11 +201,13 @@ export function CommandCenter() {
   useEffect(() => {
     const shopApi = process.env.NEXT_PUBLIC_SHOP_ENGINE_URL || "http://localhost:3002";
     const musicApi = musicApiBase();
-    const obsApi = process.env.NEXT_PUBLIC_OBS_CONTROLLER_URL || "http://localhost:3011";
+    const obsApi = obsApiBase();
     const tick = async () => {
       const next: Record<string, string> = {};
       try {
-        const r = await fetch(`${obsApi}/stream/config`);
+        const r = await fetch(
+          `${obsApi}/stream/config?channel_id=${encodeURIComponent(CHANNEL_ID)}`
+        );
         const j = await r.json();
         next.obs = j.obsConnected ? "UP" : "DOWN";
         next.rtmp = j.rtmpConfigured ? "READY" : "NEED KEY";
@@ -521,6 +527,13 @@ export function CommandCenter() {
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
             <HealthScoreDial score={health} />
+            <button
+              type="button"
+              onClick={() => setStreamSettingsOpen(true)}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#ff2d78]/35 bg-[#ff2d78]/10 px-3 py-3 text-[12px] font-bold text-[#ff9ac4]"
+            >
+              <Settings size={14} /> Studio settings
+            </button>
             <Link
               href="/web-obs"
               className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#00e5ff]/35 bg-[#00e5ff]/10 px-3 py-3 text-[12px] font-bold text-[#00e5ff]"
@@ -563,7 +576,14 @@ export function CommandCenter() {
           {stackChip("SHOP", stack.shop)}
           {stackChip("MUSIC", stack.music)}
           {stackChip("SAFETY", stack.safety)}
-          {stackChip("RTMP", stack.rtmp)}
+          <button
+            type="button"
+            onClick={() => setStreamSettingsOpen(true)}
+            className="whitespace-nowrap text-[11px] mono px-2.5 py-1 rounded-full bg-white/5 border border-white/10 hover:border-[#ff2d78]/50 hover:bg-[#ff2d78]/10 transition-colors"
+            title="Open studio settings — TikTok RTMP"
+          >
+            RTMP: {stack.rtmp}
+          </button>
           {stackChip("MODE", isWebPath() ? "WEB" : "DESKTOP")}
           <span className="whitespace-nowrap text-[11px] mono px-2.5 py-1 rounded-full bg-white/5 border border-white/10 flex items-center gap-1.5">
             <Eye size={12} className="text-cyan-300" /> {viewers.toLocaleString()} watching
@@ -955,6 +975,15 @@ export function CommandCenter() {
           </section>
         </div>
       </main>
+      <StudioStreamSettings
+        open={streamSettingsOpen}
+        onClose={() => setStreamSettingsOpen(false)}
+        onSaved={() => {
+          setStack((p) => ({ ...p, rtmp: "READY" }));
+          showToast("TikTok RTMP saved");
+        }}
+        onLog={pushLog}
+      />
     </div>
   );
 }

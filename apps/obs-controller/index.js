@@ -1,13 +1,23 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
 
+const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const obsWs = require('obs-websocket-js');
 const OBSWebSocket = obsWs.default || obsWs.OBSWebSocket || obsWs;
+const { createClient } = require('@supabase/supabase-js');
 
 const PORT = process.env.OBS_CONTROLLER_PORT || 3011;
 const OBS_URL = process.env.OBS_WEBSOCKET_URL || 'ws://localhost:4455';
 const OBS_PASSWORD = process.env.OBS_WEBSOCKET_PASSWORD || '';
+const CHANNEL_ID =
+  process.env.CHANNEL_ID || '00000000-0000-4000-8000-000000000001';
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const supabase =
+  SUPABASE_URL && SERVICE_KEY
+    ? createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } })
+    : null;
 
 const app = express();
 app.use(cors());
@@ -19,13 +29,61 @@ let mockQueue = [];
 let reconnectTimer = null;
 let lastObsError = null;
 
-const RTMP_URL = process.env.TIKTOK_RTMP_URL || '';
-const RTMP_KEY = process.env.TIKTOK_STREAM_KEY || '';
-const rtmpConfigured =
-  Boolean(RTMP_URL) &&
-  Boolean(RTMP_KEY) &&
-  !/^\s*rtmp:\/\/\.\.\.\s*$/i.test(RTMP_URL) &&
-  !/YOUR_|changeme|TODO|xxx|\.\.\./i.test(RTMP_KEY);
+function settingsKey() {
+  const secret =
+    process.env.STREAM_SETTINGS_KEY ||
+    process.env.MUSIC_ENCRYPTION_KEY ||
+    process.env.MUSIC_TOKEN_SECRET ||
+    'tikcast-music-dev-secret-change-me';
+  return crypto.createHash('sha256').update(secret).digest();
+}
+
+function decryptStreamKey(blob) {
+  try {
+    const buf = Buffer.from(String(blob), 'base64');
+    const iv = buf.subarray(0, 12);
+    const tag = buf.subarray(12, 28);
+    const data = buf.subarray(28);
+    const key = settingsKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function isRtmpConfigured(url, key) {
+  return (
+    Boolean(url) &&
+    Boolean(key) &&
+    !/^\s*rtmp:\/\/\.\.\.\s*$/i.test(url) &&
+    !/YOUR_|changeme|TODO|xxx|\.\.\./i.test(key)
+  );
+}
+
+async function resolveRtmp(channelId) {
+  const envUrl = process.env.TIKTOK_RTMP_URL || '';
+  const envKey = process.env.TIKTOK_STREAM_KEY || '';
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('channel_stream_destinations')
+      .select('rtmp_url, stream_key_encrypted, updated_at')
+      .eq('channel_id', channelId)
+      .eq('platform', 'tiktok')
+      .maybeSingle();
+    if (!error && data?.rtmp_url && data.stream_key_encrypted) {
+      const key = decryptStreamKey(data.stream_key_encrypted);
+      if (key) {
+        return { url: data.rtmp_url, key, source: 'database', updated_at: data.updated_at };
+      }
+    }
+  }
+  if (isRtmpConfigured(envUrl, envKey)) {
+    return { url: envUrl, key: envKey, source: 'env', updated_at: null };
+  }
+  return { url: envUrl, key: envKey, source: 'none', updated_at: null };
+}
 
 const SCENE_ALIASES = {
   'full-cam': 'Full Cam',
@@ -167,7 +225,10 @@ async function stopStream() {
   return { ok: true, streaming: false };
 }
 
-app.get('/health', (_req, res) => {
+app.get('/health', async (_req, res) => {
+  const channelId = _req.query.channel_id || CHANNEL_ID;
+  const rtmp = await resolveRtmp(channelId);
+  const rtmpConfigured = isRtmpConfigured(rtmp.url, rtmp.key);
   res.json({
     service: 'obs-controller',
     obsConnected,
@@ -176,24 +237,31 @@ app.get('/health', (_req, res) => {
     passwordSet: Boolean(OBS_PASSWORD),
     lastError: lastObsError,
     rtmpConfigured,
-    rtmpUrlSet: Boolean(RTMP_URL) && !/^\s*rtmp:\/\/\.\.\.\s*$/i.test(RTMP_URL),
-    streamKeySet: Boolean(RTMP_KEY),
+    rtmpSource: rtmp.source,
+    rtmpUrlSet: Boolean(rtmp.url) && !/^\s*rtmp:\/\/\.\.\.\s*$/i.test(rtmp.url),
+    streamKeySet: Boolean(rtmp.key),
     ok: true,
   });
 });
 
-app.get('/stream/config', (_req, res) => {
+app.get('/stream/config', async (req, res) => {
+  const channelId = req.query.channel_id || CHANNEL_ID;
+  const rtmp = await resolveRtmp(channelId);
+  const rtmpConfigured = isRtmpConfigured(rtmp.url, rtmp.key);
   res.json({
     ok: true,
     obsConnected,
     rtmpConfigured,
-    rtmpUrlSet: Boolean(RTMP_URL) && !/^\s*rtmp:\/\/\.\.\.\s*$/i.test(RTMP_URL),
-    streamKeySet: Boolean(RTMP_KEY),
+    rtmpSource: rtmp.source,
+    rtmpUrlSet: Boolean(rtmp.url) && !/^\s*rtmp:\/\/\.\.\.\s*$/i.test(rtmp.url),
+    streamKeySet: Boolean(rtmp.key),
     goLiveReady: obsConnected && rtmpConfigured,
     blockers: [
       !obsConnected ? 'OBS WebSocket not connected (:4455)' : null,
       !OBS_PASSWORD ? 'OBS_WEBSOCKET_PASSWORD empty in .env' : null,
-      !rtmpConfigured ? 'TIKTOK_RTMP_URL / TIKTOK_STREAM_KEY not set (still placeholder)' : null,
+      !rtmpConfigured
+        ? 'Set TikTok RTMP in Command Center → Studio settings (or legacy .env)'
+        : null,
     ].filter(Boolean),
   });
 });
