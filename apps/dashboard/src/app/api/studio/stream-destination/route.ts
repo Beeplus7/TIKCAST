@@ -68,15 +68,23 @@ export async function PUT(req: NextRequest) {
       source: "database",
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : "save failed";
-    const missing = /does not exist|schema cache/i.test(msg);
+    const msg =
+      e instanceof Error
+        ? e.message
+        : e && typeof e === "object" && "message" in e
+          ? String((e as { message: string }).message)
+          : "Save failed — check SUPABASE_SERVICE_ROLE_KEY on the dashboard server";
+    const missing = /does not exist|schema cache|PGRST205/i.test(msg);
+    const noService = /service role not configured/i.test(msg);
     return NextResponse.json(
       {
-        error: missing
-          ? "Database table missing — apply migration 20241129120000_channel_stream_destinations.sql"
-          : msg,
+        error: noService
+          ? "Server missing SUPABASE_SERVICE_ROLE_KEY — redeploy or add to apps/dashboard/.env.production.local"
+          : missing
+            ? "Database table missing — saving via channel fallback failed; contact ops"
+            : msg,
       },
-      { status: missing ? 503 : 500 }
+      { status: noService ? 503 : missing ? 503 : 500 }
     );
   }
 }

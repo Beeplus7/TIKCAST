@@ -62,6 +62,22 @@ function isRtmpConfigured(url, key) {
   );
 }
 
+const CHANNEL_RTMP_PREFIX = '__rtmp_cfg__:';
+
+function decodeChannelRtmpStore(blob) {
+  if (!blob || !String(blob).startsWith(CHANNEL_RTMP_PREFIX)) return null;
+  try {
+    const raw = String(blob).slice(CHANNEL_RTMP_PREFIX.length);
+    const j = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (!j?.rtmp_url || !j?.stream_key_encrypted) return null;
+    const key = decryptStreamKey(j.stream_key_encrypted);
+    if (!key) return null;
+    return { url: j.rtmp_url, key };
+  } catch {
+    return null;
+  }
+}
+
 async function resolveRtmp(channelId) {
   const envUrl = process.env.TIKTOK_RTMP_URL || '';
   const envKey = process.env.TIKTOK_STREAM_KEY || '';
@@ -76,6 +92,17 @@ async function resolveRtmp(channelId) {
       const key = decryptStreamKey(data.stream_key_encrypted);
       if (key) {
         return { url: data.rtmp_url, key, source: 'database', updated_at: data.updated_at };
+      }
+    }
+    if (error && /schema cache|PGRST205|channel_stream_destinations/i.test(error.message)) {
+      const { data: ch } = await supabase
+        .from('channels')
+        .select('active_wallpaper, updated_at')
+        .eq('id', channelId)
+        .maybeSingle();
+      const fb = decodeChannelRtmpStore(ch?.active_wallpaper);
+      if (fb) {
+        return { url: fb.url, key: fb.key, source: 'database', updated_at: ch?.updated_at };
       }
     }
   }

@@ -2,6 +2,74 @@ import crypto from "crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 const DEFAULT_CHANNEL = "00000000-0000-4000-8000-000000000001";
+/** Fallback when migration not applied — stored in channels.active_wallpaper */
+const CHANNEL_RTMP_PREFIX = "__rtmp_cfg__:";
+
+type StoredRtmpRow = {
+  rtmp_url: string;
+  stream_key_encrypted: string;
+};
+
+function isMissingTableError(message: string): boolean {
+  return /schema cache|does not exist|PGRST205|channel_stream_destinations/i.test(message);
+}
+
+function encodeChannelRtmpStore(rtmp_url: string, stream_key_encrypted: string): string {
+  const payload: StoredRtmpRow = { rtmp_url, stream_key_encrypted };
+  return `${CHANNEL_RTMP_PREFIX}${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
+}
+
+function decodeChannelRtmpStore(blob: string | null | undefined): StoredRtmpRow | null {
+  if (!blob?.startsWith(CHANNEL_RTMP_PREFIX)) return null;
+  try {
+    return JSON.parse(
+      Buffer.from(blob.slice(CHANNEL_RTMP_PREFIX.length), "base64url").toString("utf8")
+    ) as StoredRtmpRow;
+  } catch {
+    return null;
+  }
+}
+
+async function readChannelRtmpFallback(
+  sb: SupabaseClient,
+  channelId: string
+): Promise<(StreamDestinationView & { stream_key?: string }) | null> {
+  const { data, error } = await sb
+    .from("channels")
+    .select("active_wallpaper, updated_at")
+    .eq("id", channelId)
+    .maybeSingle();
+  if (error || !data) return null;
+  const stored = decodeChannelRtmpStore(data.active_wallpaper);
+  if (!stored?.rtmp_url || !stored.stream_key_encrypted) return null;
+  const stream_key = decryptStreamKey(stored.stream_key_encrypted);
+  if (!stream_key) return null;
+  return {
+    platform: "tiktok",
+    rtmp_url: stored.rtmp_url,
+    stream_key_configured: true,
+    stream_key,
+    source: "database",
+    updated_at: data.updated_at,
+  };
+}
+
+async function upsertChannelRtmpFallback(
+  sb: SupabaseClient,
+  channelId: string,
+  rtmp_url: string,
+  stream_key: string
+) {
+  const stream_key_encrypted = encryptStreamKey(stream_key);
+  const { error } = await sb
+    .from("channels")
+    .update({
+      active_wallpaper: encodeChannelRtmpStore(rtmp_url, stream_key_encrypted),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", channelId);
+  if (error) throw error;
+}
 
 function settingsKey(): Buffer {
   const secret =
@@ -81,8 +149,9 @@ export async function getStreamDestination(
         };
       }
     }
-    if (error && /schema cache|does not exist/i.test(error.message)) {
-      /* table not migrated yet */
+    if (error && isMissingTableError(error.message)) {
+      const fb = await readChannelRtmpFallback(sb, channelId);
+      if (fb) return fb;
     }
   }
   const envOk =
@@ -126,7 +195,13 @@ export async function upsertStreamDestination(
   const { error } = await sb
     .from("channel_stream_destinations")
     .upsert(row, { onConflict: "channel_id,platform" });
-  if (error) throw error;
+  if (error) {
+    if (isMissingTableError(error.message)) {
+      await upsertChannelRtmpFallback(sb, channelId, row.rtmp_url, stream_key);
+      return;
+    }
+    throw new Error(error.message);
+  }
 }
 
 export function isRtmpReady(rtmpUrl: string, streamKey: string): boolean {

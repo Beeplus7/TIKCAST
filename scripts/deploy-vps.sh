@@ -48,5 +48,13 @@ if [[ -f /tmp/tikcast.dashboard.env.local ]]; then
   "${SCP[@]}" /tmp/tikcast.dashboard.env.local "$USER@$HOST:$REMOTE/apps/dashboard/.env.local" || true
 fi
 
-"${RSYNC_SSH[@]}" "$USER@$HOST" "cd $REMOTE/apps/dashboard && npm install && npm run build && cd $REMOTE && pm2 restart deploy/ecosystem.config.cjs || pm2 start deploy/ecosystem.config.cjs && pm2 save"
+REMOTE_DIR="${REMOTE}"
+"${RSYNC_SSH[@]}" "$USER@$HOST" "ENV=${REMOTE_DIR}/.env
+OUT=${REMOTE_DIR}/apps/dashboard/.env.production.local
+if [[ -f \"\$ENV\" ]]; then
+  grep -E '^(SUPABASE_URL|SUPABASE_SERVICE_ROLE_KEY|STREAM_SETTINGS_KEY|MUSIC_ENCRYPTION_KEY|CHANNEL_ID)=' \"\$ENV\" > \"\$OUT\" 2>/dev/null || true
+fi
+cd ${REMOTE_DIR}/apps/dashboard && npm install && npm run build
+cd ${REMOTE_DIR} && pm2 restart deploy/ecosystem.config.cjs || pm2 start deploy/ecosystem.config.cjs
+pm2 save"
 echo "Deployed → https://tikcast.aikova.co.uk (VPS $HOST · tikcast.cloud when DNS points here)"
