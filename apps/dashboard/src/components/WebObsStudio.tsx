@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Camera,
+  Eye,
   MonitorUp,
+  Users,
   Radio,
   Square,
   Mic,
@@ -18,21 +20,35 @@ import {
   ShieldAlert,
   Disc3,
   Clapperboard,
+  Headphones,
+  ImagePlus,
+  Podcast,
+  Upload,
+  User,
+  Video,
+  Gamepad2,
+  Newspaper,
+  ShoppingBag as ShopIcon,
+  Film,
+  Coffee,
 } from "lucide-react";
 import { useWebObs } from "@/hooks/useWebObs";
-import type { SceneName, StudioMode } from "@/lib/web-obs/types";
+import type { BroadcastProfile, SceneName, StudioMode } from "@/lib/web-obs/types";
+import { BROADCAST_PROFILES, WEB_OBS_SCENES } from "@/lib/web-obs/types";
+import { obsApiBase } from "@/lib/obs-api";
 
-const SCENES: { id: SceneName; label: string; hint: string }[] = [
-  { id: "full", label: "Full Cam", hint: "Solo • Face" },
-  { id: "split", label: "Split", hint: "2-up talk" },
-  { id: "reaction", label: "Reaction", hint: "Watch + react" },
-  { id: "news", label: "News Desk", hint: "Headlines" },
-  { id: "shopping", label: "Shopping", hint: "Sell live" },
-  { id: "gaming", label: "Gaming", hint: "Game + cam" },
-  { id: "dj", label: "DJ Radio", hint: "Music show" },
-  { id: "movie", label: "Movie", hint: "Cinema" },
-  { id: "brb", label: "BRB", hint: "Be right back" },
-];
+const SCENE_ICON: Record<SceneName, typeof Camera> = {
+  full: User,
+  split: Users,
+  reaction: Eye,
+  news: Newspaper,
+  shopping: ShopIcon,
+  gaming: Gamepad2,
+  dj: Disc3,
+  movie: Film,
+  brb: Coffee,
+  imagewall: ImagePlus,
+};
 
 const WALLPAPERS = [
   { id: "neon", name: "Neon Grid", css: "linear-gradient(135deg,#12001f 0%,#3b0a4a 35%,#ff2a3c 72%,#00e5ff 100%)" },
@@ -59,6 +75,8 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
   const canvasHost = useRef<HTMLCanvasElement | null>(null);
   const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null);
   const obs = useWebObs(canvasEl);
+  const uploadRef = useRef<HTMLInputElement | null>(null);
+  const profileMeta = BROADCAST_PROFILES.find((p) => p.id === obs.broadcastProfile);
   const [wallpaper, setWallpaper] = useState(WALLPAPERS[0]);
   const [mic, setMic] = useState(72);
   const [music, setMusic] = useState(48);
@@ -81,7 +99,7 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
   }, [mic, music, videoVol, obs]);
 
   useEffect(() => {
-    const api = process.env.NEXT_PUBLIC_OBS_CONTROLLER_URL || "";
+    const api = obsApiBase();
     if (!api) return;
     const tick = async () => {
       try {
@@ -105,13 +123,26 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
   }, [obs.mode, obsUp, obs.cameraOn, obs]);
 
   const effective = obs.resolveMode(obsUp);
-  const sceneObj = SCENES.find((s) => s.id === obs.scene) || SCENES[0];
+  const sceneObj = WEB_OBS_SCENES.find((s) => s.id === obs.scene) || WEB_OBS_SCENES[0];
+  const goLiveLabel = (() => {
+    if (obs.live) return "■ STOP";
+    switch (obs.broadcastProfile) {
+      case "dj_audio":
+        return "● GO LIVE · DJ audio";
+      case "audio_cam":
+        return "● GO LIVE · Audio + cam";
+      case "image_wall":
+        return "● GO LIVE · Image wall";
+      default:
+        return "● GO LIVE · Studio";
+    }
+  })();
 
   const changeScene = (id: SceneName) => {
     const t0 = performance.now();
     obs.applyLayout(id);
     if (effective === "desktop" && obsUp) {
-      const label = SCENES.find((s) => s.id === id)?.label || id;
+      const label = WEB_OBS_SCENES.find((s) => s.id === id)?.label || id;
       void fetch(`${process.env.NEXT_PUBLIC_OBS_CONTROLLER_URL}/scene`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -210,13 +241,15 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
               <span className="h-1.5 w-1.5 rounded-full bg-[#2ee86b]" />
               {effective === "web" ? "WEB STUDIO ACTIVE" : effective === "desktop" ? "DESKTOP OBS" : "AUTO"}
             </span>
-            <span
-              className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold md:inline-flex ${
-                obsUp ? "border-[#2ee86b]/25 bg-[#2ee86b]/10 text-[#2ee86b]" : "border-white/10 bg-white/5 text-[#9aaab3]"
-              }`}
-            >
-              OBS {obsUp ? "UP" : "DOWN"}
-            </span>
+            {effective !== "web" && (
+              <span
+                className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold md:inline-flex ${
+                  obsUp ? "border-[#2ee86b]/25 bg-[#2ee86b]/10 text-[#2ee86b]" : "border-white/10 bg-white/5 text-[#9aaab3]"
+                }`}
+              >
+                OBS {obsUp ? "UP" : "DOWN"}
+              </span>
+            )}
             <span className="hidden items-center gap-1.5 rounded-full border border-[#00e5ff]/25 bg-[#00e5ff]/10 px-2.5 py-1 text-[11px] font-bold text-[#00e5ff] xl:inline-flex">
               <Wifi size={12} />
               {obs.live ? "LIVEKIT ON AIR" : "LIVEKIT READY"}
@@ -261,7 +294,7 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
                 </>
               ) : (
                 <>
-                  <Radio size={14} /> GO LIVE (Web)
+                  <Radio size={14} /> {goLiveLabel}
                 </>
               )}
             </button>
@@ -276,7 +309,7 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
           ) : kill ? (
             "⛔ KILL SWITCH ACTIVE — OUTPUT CUT"
           ) : (
-            "● PREVIEW MODE — Press GO LIVE to go on air via LiveKit → TikTok RTMP"
+            `● PREVIEW — ${profileMeta?.label || "Studio"} · LiveKit → TikTok RTMP`
           )}
         </div>
       </header>
@@ -295,27 +328,82 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
                 <h2 className="flex items-center gap-2 text-[13px] font-bold tracking-wider">
                   <LayoutGrid size={15} className="text-[#00e5ff]" /> SCENE SWITCHER
                 </h2>
-                <span className="mono text-[10px] text-[#2ee86b]">● 9 SCENES</span>
+                <span className="mono text-[10px] text-[#2ee86b]">● {WEB_OBS_SCENES.length} SCENES</span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5 p-2.5 lg:grid-cols-1">
-                {SCENES.map((s) => {
+              <div className="grid grid-cols-2 gap-2 p-2.5 lg:grid-cols-1">
+                {WEB_OBS_SCENES.map((s) => {
                   const active = obs.scene === s.id;
+                  const Icon = SCENE_ICON[s.id];
                   return (
                     <button
                       key={s.id}
                       type="button"
-                      onClick={() => changeScene(s.id)}
-                      className={`flex flex-col items-center gap-1.5 rounded-xl border px-2.5 py-2.5 text-left transition lg:flex-row lg:gap-2.5 lg:px-3 ${
+                      onClick={() => {
+                        changeScene(s.id);
+                        if (s.id === "imagewall") obs.setBroadcastProfile("image_wall");
+                      }}
+                      className={`group flex items-start gap-3 rounded-xl border px-3 py-3 text-left transition ${
                         active
-                          ? "border-[#ff2a3c] bg-[#ff2a3c] text-white shadow-[0_6px_18px_rgba(255,42,60,.35)]"
-                          : "border-[#242f36] bg-[#141b1f] hover:border-[#00e5ff]/50"
+                          ? "border-[#00e5ff]/60 bg-gradient-to-br from-[#00e5ff]/20 to-[#ff2a3c]/15 shadow-[0_8px_24px_rgba(0,229,255,.15)]"
+                          : "border-[#242f36] bg-[#141b1f] hover:border-[#00e5ff]/40 hover:bg-[#181f24]"
                       }`}
                     >
-                      <span className="block text-center text-[12px] font-bold leading-tight sm:text-[13px] lg:text-left">
-                        {s.label}
+                      <span
+                        className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg ${
+                          active ? "bg-[#00e5ff] text-black" : "bg-[#1a2228] text-[#00e5ff]"
+                        }`}
+                      >
+                        <Icon size={18} />
                       </span>
-                      <span className={`hidden text-[11px] lg:block ${active ? "text-white/80" : "text-[#9aaab3]"}`}>
-                        {s.hint}
+                      <span className="min-w-0">
+                        <span className="block text-[13px] font-bold leading-tight">{s.label}</span>
+                        <span className={`mt-0.5 block text-[11px] leading-snug ${active ? "text-white/75" : "text-[#9aaab3]"}`}>
+                          {s.hint}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-[#00e5ff]/25 bg-gradient-to-b from-[#00e5ff]/5 to-transparent p-4">
+              <h2 className="mb-2 flex items-center gap-2 text-[13px] font-bold tracking-wider">
+                <Podcast size={15} className="text-[#00e5ff]" /> GO LIVE MODE
+              </h2>
+              <p className="mb-3 text-[11px] leading-relaxed text-[#9aaab3]">
+                Enterprise output presets — no desktop OBS required.
+              </p>
+              <div className="grid grid-cols-1 gap-2">
+                {BROADCAST_PROFILES.map((p) => {
+                  const on = obs.broadcastProfile === p.id;
+                  const Icon =
+                    p.id === "dj_audio"
+                      ? Headphones
+                      : p.id === "audio_cam"
+                        ? Video
+                        : p.id === "image_wall"
+                          ? ImagePlus
+                          : Clapperboard;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        obs.setBroadcastProfile(p.id as BroadcastProfile);
+                        if (p.id === "dj_audio" || p.id === "audio_cam") changeScene("dj");
+                        if (p.id === "image_wall") changeScene("imagewall");
+                      }}
+                      className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                        on
+                          ? "border-[#ff2a3c]/70 bg-[#ff2a3c]/15"
+                          : "border-[#242f36] bg-[#141b1f] hover:border-white/20"
+                      }`}
+                    >
+                      <Icon size={16} className={on ? "text-[#ff2a3c]" : "text-[#9aaab3]"} />
+                      <span className="min-w-0">
+                        <span className="block text-[12px] font-bold">{p.label}</span>
+                        <span className="block text-[10px] text-[#9aaab3]">{p.desc}</span>
                       </span>
                     </button>
                   );
@@ -385,14 +473,7 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
                     obs.live ? "bg-[#333]" : "bg-[#ff2a3c] shadow-[0_8px_22px_rgba(255,42,60,.4)]"
                   }`}
                 >
-                  {obs.live ? "■ STOP STREAM" : "● START STREAM"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => changeScene("dj")}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#00e5ff]/30 bg-[#00e5ff]/15 py-2.5 text-[12px] font-bold text-[#00e5ff]"
-                >
-                  <Disc3 size={14} /> DJ Radio preview (wallpaper + waveform)
+                  {obs.live ? "■ STOP STREAM" : goLiveLabel}
                 </button>
               </div>
             </div>
@@ -434,7 +515,28 @@ export function WebObsStudio({ obsConnected = false }: { obsConnected?: boolean 
             </section>
 
             <section className="rounded-2xl border border-[#242f36] bg-[#0c1013] p-4">
-              <h2 className="mb-3 text-[13px] font-bold tracking-wider">WALLPAPER GRID</h2>
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="text-[13px] font-bold tracking-wider">IMAGE WALL</h2>
+                <button
+                  type="button"
+                  onClick={() => uploadRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#00e5ff]/40 bg-[#00e5ff]/10 px-2.5 py-1.5 text-[10px] font-bold text-[#00e5ff]"
+                >
+                  <Upload size={12} /> Upload
+                </button>
+                <input
+                  ref={uploadRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) obs.uploadWallpaperImage(f);
+                    e.target.value = "";
+                  }}
+                />
+              </div>
+              <p className="mb-2 text-[11px] text-[#9aaab3]">Preset gradients or your brand image (JPG/PNG).</p>
               <div className="grid grid-cols-3 gap-2">
                 {WALLPAPERS.map((w) => (
                   <button

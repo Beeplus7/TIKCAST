@@ -1,4 +1,4 @@
-import type { OverlayState, SceneName } from "./types";
+import type { BroadcastProfile, OverlayState, SceneName } from "./types";
 import { DEFAULT_OVERLAY } from "./types";
 
 export type WallpaperStyle = { id: string; name: string; css: string };
@@ -53,6 +53,27 @@ function drawVideoCover(
   ctx.drawImage(video, sx, sy, sw, sh, x, y, w, h);
 }
 
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  if (!image.naturalWidth) {
+    ctx.fillStyle = "#111";
+    ctx.fillRect(x, y, w, h);
+    return;
+  }
+  const scale = Math.max(w / image.naturalWidth, h / image.naturalHeight);
+  const sw = w / scale;
+  const sh = h / scale;
+  const sx = (image.naturalWidth - sw) / 2;
+  const sy = (image.naturalHeight - sh) / 2;
+  ctx.drawImage(image, sx, sy, sw, sh, x, y, w, h);
+}
+
 export class CanvasCompositor {
   readonly canvas: HTMLCanvasElement;
   readonly ctx: CanvasRenderingContext2D;
@@ -67,6 +88,8 @@ export class CanvasCompositor {
   screenVideo: HTMLVideoElement | null = null;
   mediaVideo: HTMLVideoElement | null = null;
   wallpaperVideo: HTMLVideoElement | null = null;
+  wallpaperImage: HTMLImageElement | null = null;
+  broadcastProfile: BroadcastProfile = "studio_full";
   private raf = 0;
   private waveformPhase = 0;
   private running = false;
@@ -97,13 +120,33 @@ export class CanvasCompositor {
       movie: "movie",
       moviemode: "movie",
       brb: "brb",
+      imagewall: "imagewall",
+      imagewallscreen: "imagewall",
     };
     this.scene = map[key] || (sceneName as SceneName) || "full";
     this.renderFrame();
   }
 
+  setBroadcastProfile(profile: BroadcastProfile) {
+    this.broadcastProfile = profile;
+    if (profile === "dj_audio" || profile === "audio_cam") this.scene = "dj";
+    if (profile === "image_wall") this.scene = "imagewall";
+    this.renderFrame();
+  }
+
   setWallpaper(w: WallpaperStyle) {
     this.wallpaper = w;
+    this.wallpaperImage = null;
+  }
+
+  setWallpaperImageFromUrl(url: string) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      this.wallpaperImage = img;
+      this.renderFrame();
+    };
+    img.src = url;
   }
 
   setOverlay(partial: Partial<OverlayState>) {
@@ -157,6 +200,12 @@ export class CanvasCompositor {
 
   private drawWallpaper() {
     const { ctx } = this;
+    if (this.wallpaperImage?.complete && this.wallpaperImage.naturalWidth > 0) {
+      drawImageCover(ctx, this.wallpaperImage, 0, 0, W, H);
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.fillRect(0, 0, W, H);
+      return;
+    }
     if (this.wallpaperVideo && this.wallpaperVideo.readyState >= 2) {
       drawVideoCover(ctx, this.wallpaperVideo, 0, 0, W, H);
       return;
@@ -177,6 +226,29 @@ export class CanvasCompositor {
       ctx.moveTo(0, y);
       ctx.lineTo(W, y);
       ctx.stroke();
+    }
+    const vignette = ctx.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, H * 0.85);
+    vignette.addColorStop(0, "rgba(0,0,0,0)");
+    vignette.addColorStop(1, "rgba(0,0,0,0.35)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  private drawEnterpriseFrame(title: string, subtitle: string) {
+    const { ctx } = this;
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    roundRect(ctx, 40, 130, W - 80, 56, 14);
+    ctx.fill();
+    ctx.fillStyle = "#00e5ff";
+    ctx.font = "bold 14px Space Grotesk, sans-serif";
+    ctx.fillText("TIKCAST ENTERPRISE", 56, 155);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 26px Space Grotesk, sans-serif";
+    ctx.fillText(title, 56, 184);
+    if (subtitle) {
+      ctx.fillStyle = "rgba(255,255,255,0.65)";
+      ctx.font = "16px Space Grotesk, sans-serif";
+      ctx.fillText(subtitle, 56, 208);
     }
   }
 
@@ -287,12 +359,30 @@ export class CanvasCompositor {
     }
   }
 
+  private layoutImageWall() {
+    const { ctx } = this;
+    this.drawEnterpriseFrame("IMAGE WALL", "Brand background · upload or preset");
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    roundRect(ctx, 48, H - 200, W - 96, 72, 16);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 22px Space Grotesk, sans-serif";
+    ctx.fillText(this.overlay.lowerThirdTitle, 72, H - 155);
+    ctx.fillStyle = "#00e5ff";
+    ctx.font = "16px Space Grotesk, sans-serif";
+    ctx.fillText(this.overlay.lowerThirdSub, 72, H - 125);
+    if (this.broadcastProfile === "audio_cam" || (this.broadcastProfile === "studio_full" && this.cameraVideo)) {
+      this.drawCamPiP(W - 280, H - 520, 220, 280);
+    }
+  }
+
   private layoutFull() {
     const { ctx } = this;
+    this.drawEnterpriseFrame("FULL CAM", "Solo · face-forward");
     const x = 48,
-      y = 160,
+      y = 240,
       w = W - 96,
-      h = H - 420;
+      h = H - 500;
     ctx.save();
     roundRect(ctx, x, y, w, h, 28);
     ctx.clip();
@@ -318,8 +408,9 @@ export class CanvasCompositor {
 
   private layoutSplit() {
     const { ctx } = this;
+    this.drawEnterpriseFrame("SPLIT", "2-up talk · host + guest");
     const gap = 28;
-    const top = 160;
+    const top = 240;
     const h = (H - 320 - gap) / 2;
     const drawPane = (y: number, label: string, guest: boolean) => {
       ctx.save();
@@ -340,8 +431,36 @@ export class CanvasCompositor {
     drawPane(top + h + gap, "GUEST", true);
   }
 
+  private layoutShopping() {
+    const { ctx, overlay } = this;
+    this.drawEnterpriseFrame("SHOPPING", "Sell live · product hero + host");
+    const x = 48,
+      y = 240,
+      w = W - 96,
+      h = H - 560;
+    ctx.save();
+    roundRect(ctx, x, y, w, h, 28);
+    ctx.clip();
+    if (this.cameraVideo) drawVideoCover(ctx, this.cameraVideo, x, y, w, h);
+    else {
+      ctx.fillStyle = "rgba(0,0,0,0.4)";
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 40px Space Grotesk, sans-serif";
+      ctx.fillText("HOST ON CAM", x + w / 2 - 140, y + h / 2);
+    }
+    ctx.restore();
+    ctx.fillStyle = overlay.productColor;
+    roundRect(ctx, 72, y + h - 100, 200, 36, 10);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 16px Space Grotesk, sans-serif";
+    ctx.fillText(overlay.productTag, 92, y + h - 76);
+  }
+
   private layoutReaction() {
     const { ctx } = this;
+    this.drawEnterpriseFrame("REACTION", "Watch + react · clip + face cam");
     ctx.fillStyle = "rgba(0,0,0,0.4)";
     roundRect(ctx, 48, 160, W - 96, 900, 28);
     ctx.fill();
@@ -357,6 +476,7 @@ export class CanvasCompositor {
 
   private layoutNews() {
     const { ctx } = this;
+    this.drawEnterpriseFrame("NEWS DESK", "Headlines · breaking lower third");
     ctx.fillStyle = "rgba(0,0,0,0.4)";
     roundRect(ctx, 48, 180, W - 96, 1200, 28);
     ctx.fill();
@@ -380,6 +500,7 @@ export class CanvasCompositor {
 
   private layoutGaming() {
     const { ctx } = this;
+    this.drawEnterpriseFrame("GAMING", "Gameplay + cam · PiP overlay");
     ctx.fillStyle = "#120a2a";
     roundRect(ctx, 48, 160, W - 96, 1100, 28);
     ctx.fill();
@@ -394,6 +515,11 @@ export class CanvasCompositor {
 
   private layoutDj() {
     const { ctx } = this;
+    const audioOnly = this.broadcastProfile === "dj_audio";
+    this.drawEnterpriseFrame(
+      audioOnly ? "DJ · AUDIO ONLY" : "DJ RADIO",
+      audioOnly ? "Music + mic — no camera required" : "Music show · waveform + optional cam"
+    );
     // vinyl
     ctx.beginPath();
     ctx.arc(W / 2, 520, 220, 0, Math.PI * 2);
@@ -417,11 +543,18 @@ export class CanvasCompositor {
     ctx.font = "24px Space Grotesk, sans-serif";
     ctx.fillText(this.overlay.nowPlaying, W / 2 - 220, 870);
     this.drawWaveform(940);
-    this.drawCamPiP(W - 300, 1300, 220, 280);
+    const showCam =
+      this.broadcastProfile === "audio_cam" ||
+      this.broadcastProfile === "studio_full" ||
+      (this.broadcastProfile === "image_wall" && Boolean(this.cameraVideo));
+    if (showCam && !audioOnly) {
+      this.drawCamPiP(W - 300, 1300, 220, 280);
+    }
   }
 
   private layoutMovie() {
     const { ctx } = this;
+    this.drawEnterpriseFrame("MOVIE", "Cinema · letterbox feature");
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, W, 180);
     ctx.fillRect(0, H - 180, W, 180);
@@ -439,6 +572,7 @@ export class CanvasCompositor {
 
   private layoutBrb() {
     const { ctx } = this;
+    this.drawEnterpriseFrame("BRB", "Be right back · hold screen");
     ctx.fillStyle = "rgba(0,0,0,0.55)";
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = "#fff";
@@ -467,6 +601,9 @@ export class CanvasCompositor {
       case "gaming":
         this.layoutGaming();
         break;
+      case "shopping":
+        this.layoutShopping();
+        break;
       case "dj":
         this.layoutDj();
         break;
@@ -476,10 +613,18 @@ export class CanvasCompositor {
       case "brb":
         this.layoutBrb();
         break;
-      case "shopping":
+      case "imagewall":
+        this.layoutImageWall();
+        break;
       case "full":
       default:
-        this.layoutFull();
+        if (this.broadcastProfile === "dj_audio" || this.broadcastProfile === "audio_cam") {
+          this.layoutDj();
+        } else if (this.broadcastProfile === "image_wall") {
+          this.layoutImageWall();
+        } else {
+          this.layoutFull();
+        }
         break;
     }
     if (this.scene !== "brb" && this.scene !== "movie") this.drawChrome();

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CanvasCompositor } from "@/lib/web-obs/compositor";
 import { AudioMixer } from "@/lib/web-obs/audio-mixer";
 import { WebObsPublisher, startWebStudio, type LiveKitCreds } from "@/lib/web-obs/publisher";
-import type { OverlayState, SceneName, StudioMode } from "@/lib/web-obs/types";
+import type { BroadcastProfile, OverlayState, SceneName, StudioMode } from "@/lib/web-obs/types";
+import { BROADCAST_PROFILES } from "@/lib/web-obs/types";
 import { CHANNEL_ID, isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 export function useWebObs(previewCanvas: HTMLCanvasElement | null) {
@@ -23,6 +24,7 @@ export function useWebObs(previewCanvas: HTMLCanvasElement | null) {
   const [creds, setCreds] = useState<LiveKitCreds | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [error, setError] = useState("");
+  const [broadcastProfile, setBroadcastProfileState] = useState<BroadcastProfile>("studio_full");
 
   const pushLog = useCallback((msg: string) => {
     setLogs((p) => [...p.slice(-40), `[${new Date().toLocaleTimeString()}] ${msg}`]);
@@ -62,6 +64,34 @@ export function useWebObs(previewCanvas: HTMLCanvasElement | null) {
       pushLog(`Wallpaper → ${w.name}`);
     },
     [pushLog]
+  );
+
+  const setBroadcastProfile = useCallback(
+    (profile: BroadcastProfile) => {
+      setBroadcastProfileState(profile);
+      compositor.current?.setBroadcastProfile(profile);
+      if (profile === "dj_audio" || profile === "audio_cam") {
+        compositor.current?.applyLayout("dj");
+        setScene("dj");
+      } else if (profile === "image_wall") {
+        compositor.current?.applyLayout("imagewall");
+        setScene("imagewall");
+      }
+      const meta = BROADCAST_PROFILES.find((p) => p.id === profile);
+      pushLog(`Broadcast profile → ${meta?.label || profile}`);
+    },
+    [pushLog]
+  );
+
+  const uploadWallpaperImage = useCallback(
+    (file: File) => {
+      const url = URL.createObjectURL(file);
+      compositor.current?.setWallpaperImageFromUrl(url);
+      if (broadcastProfile !== "image_wall") setBroadcastProfile("image_wall");
+      else compositor.current?.setBroadcastProfile("image_wall");
+      pushLog(`Image wall → ${file.name}`);
+    },
+    [pushLog, broadcastProfile, setBroadcastProfile]
   );
 
   const setOverlay = useCallback((partial: Partial<OverlayState>) => {
@@ -150,9 +180,27 @@ export function useWebObs(previewCanvas: HTMLCanvasElement | null) {
       setError("Compositor not ready");
       return;
     }
-    if (!cameraOn) await startCamera();
+    const profileMeta = BROADCAST_PROFILES.find((p) => p.id === broadcastProfile);
+    if (profileMeta?.needsCam && !cameraOn) await startCamera();
+    if (broadcastProfile === "dj_audio") {
+      compositor.current.applyLayout("dj");
+      compositor.current.setBroadcastProfile("dj_audio");
+      setScene("dj");
+    } else if (broadcastProfile === "audio_cam") {
+      compositor.current.applyLayout("dj");
+      compositor.current.setBroadcastProfile("audio_cam");
+      setScene("dj");
+    } else if (broadcastProfile === "image_wall") {
+      compositor.current.applyLayout("imagewall");
+      compositor.current.setBroadcastProfile("image_wall");
+      setScene("imagewall");
+    } else {
+      compositor.current.setBroadcastProfile("studio_full");
+    }
 
     try {
+      if (!mixer.current) mixer.current = new AudioMixer();
+      await mixer.current.resume();
       compositor.current.setOverlay({ live: true });
       const canvasStream = compositor.current.captureStream(30);
       const audioStream = mixer.current?.stream || null;
@@ -183,7 +231,7 @@ export function useWebObs(previewCanvas: HTMLCanvasElement | null) {
         });
       }
     }
-  }, [live, cameraOn, startCamera, pushLog]);
+  }, [live, cameraOn, startCamera, pushLog, broadcastProfile]);
 
   const resolveMode = useCallback(
     (obsConnected: boolean): StudioMode => {
@@ -213,6 +261,9 @@ export function useWebObs(previewCanvas: HTMLCanvasElement | null) {
     toggleScreen,
     setGains,
     goLive,
+    broadcastProfile,
+    setBroadcastProfile,
+    uploadWallpaperImage,
     pushLog,
     compositor,
   };
